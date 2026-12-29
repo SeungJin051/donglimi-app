@@ -1,12 +1,8 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app'
 import { getFirestore, Firestore } from 'firebase/firestore'
 
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
+import { devWarn } from '@/utils/security'
 
-// Your web app's Firebase configuration
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
@@ -17,17 +13,14 @@ const firebaseConfig = {
   measurementId: process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID,
 }
 
-// Firebase 초기화를 안전하게 처리
 let app: FirebaseApp | undefined
 let db: Firestore | undefined
 
 try {
-  // 이미 초기화된 앱이 있는지 확인
   if (getApps().length === 0) {
-    // 필수 환경 변수 검증
     if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
-      console.warn(
-        'Firebase configuration is missing required fields. Some features may not work.'
+      devWarn(
+        '[Firebase] configuration is missing required fields. Some features may not work.'
       )
     } else {
       app = initializeApp(firebaseConfig)
@@ -38,8 +31,7 @@ try {
     db = getFirestore(app)
   }
 } catch (error) {
-  console.error('Firebase initialization error:', error)
-  // 앱이 크래시되지 않도록 에러만 로깅
+  devWarn('[Firebase] initialization error:', error)
 }
 
 // Firestore 인스턴스를 안전하게 내보냅니다.

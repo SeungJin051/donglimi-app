@@ -1,40 +1,45 @@
-// 1. 카테고리별 스타일 정의 (Tailwind CSS 클래스 사용)
-
 import { DEPARTMENT_LIST } from '@/constants/departments'
+import type { AppTheme, DepartmentBadgeTone } from '@/theme'
 
-// 원하는 색상으로 자유롭게 커스텀하세요.
-const categoryStyles: { [key: string]: { bg: string; text: string } } = {
-  대학원: { bg: 'bg-indigo-50', text: 'text-indigo-700' },
-  부속기관: { bg: 'bg-green-50', text: 'text-green-700' },
-  정보광장: { bg: 'bg-amber-50', text: 'text-amber-700' },
-  동의소식: { bg: 'bg-sky-50', text: 'text-sky-700' },
-  인문사회과학대학: { bg: 'bg-rose-50', text: 'text-rose-700' },
-  상경대학: { bg: 'bg-cyan-50', text: 'text-cyan-700' },
-  미래융합대학: { bg: 'bg-teal-50', text: 'text-teal-700' },
-  '의료·보건·생활대학': { bg: 'bg-lime-50', text: 'text-lime-700' },
-  한의과대학: { bg: 'bg-fuchsia-50', text: 'text-fuchsia-700' },
-  공과대학: { bg: 'bg-orange-50', text: 'text-orange-700' },
-  소프트웨어융합대학: { bg: 'bg-purple-50', text: 'text-purple-700' },
-  default: { bg: 'bg-gray-100', text: 'text-gray-600' },
+// 카테고리별 정규화 키 (부속기관/대학원/동의소식/의료·보건·생활대학 포함)
+const CATEGORY_TONE_KEY_MAP: Record<string, string> = {
+  정보광장: '정보광장',
+  동의소식: '정보광장',
+  대학원: '공과대학',
+  부속기관: '상경대학',
+  인문사회과학대학: '인문사회과학대학',
+  상경대학: '상경대학',
+  미래융합대학: '미래융합대학',
+  '의료·보건·생활대학': '의료보건생활대학',
+  의료보건생활대학: '의료보건생활대학',
+  한의과대학: '한의과대학',
+  공과대학: '공과대학',
+  소프트웨어융합대학: '소프트웨어융합대학',
+  바이오응용공학대학: '바이오응용공학대학',
+  예술디자인체육대학: '예술디자인체육대학',
+  자유전공학부: '자유전공학부',
 }
 
-// 2. 학과명(name)을 카테고리(category)로 매핑하는 Map 생성
-// 앱이 시작될 때 한 번만 실행되어 효율적입니다.
+// 앱 시작 시 1회 생성: 먼저 등록된 구체적 카테고리(대학원/부속기관)를 우선 유지
 const departmentToCategoryMap = new Map<string, string>()
 DEPARTMENT_LIST.forEach((item) => {
-  departmentToCategoryMap.set(item.name, item.category)
+  if (!departmentToCategoryMap.has(item.name)) {
+    departmentToCategoryMap.set(item.name, item.category)
+  }
 })
 
-// 3. 최종 유틸리티 함수
-export const getDepartmentStyles = (departmentName: string) => {
-  // Map에서 학과명으로 카테고리를 찾습니다.
+/**
+ * 테마에 맞춘 학과/카테고리 배지 컬러 토큰을 반환합니다.
+ */
+export function getDepartmentTone(
+  departmentName: string,
+  theme: AppTheme
+): DepartmentBadgeTone {
   const category = departmentToCategoryMap.get(departmentName)
+  const toneKey = category ? CATEGORY_TONE_KEY_MAP[category] : undefined
 
-  // 카테고리가 존재하고, 정의된 스타일이 있다면 해당 스타일을 반환합니다.
-  if (category && categoryStyles[category]) {
-    return categoryStyles[category]
+  if (toneKey && theme.departmentTones[toneKey]) {
+    return theme.departmentTones[toneKey]
   }
-
-  // 그 외의 경우 기본 스타일을 반환합니다.
-  return categoryStyles.default
+  return theme.departmentTones.default
 }

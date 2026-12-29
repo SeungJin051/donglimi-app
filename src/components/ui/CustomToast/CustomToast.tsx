@@ -1,115 +1,82 @@
-import { MaterialIcons } from '@expo/vector-icons'
+import React from 'react'
+
+import { Ionicons } from '@expo/vector-icons'
 import { View } from 'react-native'
-import { BaseToast, BaseToastProps } from 'react-native-toast-message'
+import { ToastConfig, ToastConfigParams } from 'react-native-toast-message'
 
-// 성공 토스트 커스텀 컴포넌트
-export const SuccessToast = (props: BaseToastProps) => (
-  <BaseToast
-    {...props}
-    style={{
-      borderLeftWidth: 0,
-      backgroundColor: '#4e5968',
-      height: 70,
-      borderRadius: 16,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.1,
-      shadowRadius: 12,
-      elevation: 5,
-      marginHorizontal: 16,
-      padding: 10,
-    }}
-    contentContainerStyle={{
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      alignItems: 'center',
-    }}
-    text1Style={{
-      fontSize: 15,
-      fontWeight: '400',
-      color: '#FFFFFF',
-      letterSpacing: -0.3,
-    }}
-    text2Style={{
-      fontSize: 13,
-      fontWeight: '400',
-      color: '#FFFFFF',
-      marginTop: 2,
-    }}
-    renderLeadingIcon={() => (
+import { AppText } from '@/components/ui/primitives'
+import { radius, useTheme } from '@/theme'
+
+function ToastCard({
+  icon,
+  tone,
+  text1,
+  text2,
+}: {
+  icon: keyof typeof Ionicons.glyphMap
+  tone: 'eligible' | 'urgent' | 'info'
+  text1?: string
+  text2?: string
+}) {
+  const { theme } = useTheme()
+  const statusPair = theme.status[tone]
+
+  return (
+    <View
+      className="mx-4 flex-row items-center px-4 py-3"
+      style={{
+        backgroundColor: theme.background.elevated,
+        borderRadius: radius.md,
+        borderWidth: 1,
+        borderColor: theme.line.normal,
+        maxWidth: 420,
+        width: '92%',
+      }}
+    >
       <View
-        style={{
-          width: 20,
-          height: 20,
-          borderRadius: 20,
-          backgroundColor: '#10B981',
-          justifyContent: 'center',
-          alignItems: 'center',
-          marginLeft: 12,
-          alignSelf: 'center',
-        }}
+        className="mr-3 h-8 w-8 items-center justify-center rounded-full"
+        style={{ backgroundColor: statusPair.bg }}
       >
-        <MaterialIcons name="check" size={12} color="#FFFFFF" />
+        <Ionicons name={icon} size={18} color={statusPair.text} />
       </View>
-    )}
-  />
-)
-
-// 정보 토스트 커스텀 컴포넌트
-export const InfoToast = (props: BaseToastProps) => (
-  <BaseToast
-    {...props}
-    style={{
-      borderLeftWidth: 0,
-      backgroundColor: '#4e5968',
-      height: 70,
-      borderRadius: 16,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.1,
-      shadowRadius: 12,
-      elevation: 5,
-      marginHorizontal: 16,
-      padding: 10,
-    }}
-    contentContainerStyle={{
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      alignItems: 'center',
-    }}
-    text1Style={{
-      fontSize: 15,
-      fontWeight: '400',
-      color: '#FFFFFF',
-      letterSpacing: -0.3,
-    }}
-    text2Style={{
-      fontSize: 13,
-      fontWeight: '400',
-      color: '#FFFFFF',
-      marginTop: 2,
-    }}
-    renderLeadingIcon={() => (
-      <View
-        style={{
-          width: 20,
-          height: 20,
-          borderRadius: 20,
-          backgroundColor: '#3B82F6',
-          justifyContent: 'center',
-          alignItems: 'center',
-          marginLeft: 12,
-          alignSelf: 'center',
-        }}
-      >
-        <MaterialIcons name="info" size={12} color="#ffc65b" />
+      <View className="flex-1">
+        {text1 && (
+          <AppText variant="body14SemiBold" color={theme.text.strong}>
+            {text1}
+          </AppText>
+        )}
+        {text2 && (
+          <AppText
+            variant="caption12"
+            color={theme.text.alternative}
+            className="mt-0.5"
+          >
+            {text2}
+          </AppText>
+        )}
       </View>
-    )}
-  />
-)
+    </View>
+  )
+}
 
-// 토스트 설정 객체
-export const toastConfig = {
-  success: SuccessToast,
-  info: InfoToast,
+export const toastConfig: ToastConfig = {
+  success: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard
+      icon="checkmark-circle"
+      tone="eligible"
+      text1={text1}
+      text2={text2}
+    />
+  ),
+  error: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard icon="alert-circle" tone="urgent" text1={text1} text2={text2} />
+  ),
+  info: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard
+      icon="information-circle"
+      tone="info"
+      text1={text1}
+      text2={text2}
+    />
+  ),
 }

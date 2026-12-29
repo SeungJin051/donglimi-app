@@ -1,32 +1,33 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   collection,
   deleteDoc,
   doc,
+  DocumentData,
   getDocs,
   limit,
   onSnapshot,
-  query,
-  updateDoc,
-  Unsubscribe,
   orderBy,
-  startAfter,
-  where,
+  query,
   QueryDocumentSnapshot,
-  DocumentData,
+  startAfter,
+  Unsubscribe,
+  updateDoc,
+  where,
 } from 'firebase/firestore'
 
 import { requireDb } from '@/config/firebaseConfig'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
 import {
-  useNotificationCacheStore,
   NotificationScope,
+  useNotificationCacheStore,
 } from '@/store/notificationCacheStore'
 import {
   PushNotificationDoc,
   PushNotificationItem,
 } from '@/types/notification.type'
+import { devWarn } from '@/utils/security'
 
 type UseFetchNotificationOptions = {
   pageSize?: number
@@ -35,17 +36,20 @@ type UseFetchNotificationOptions = {
 }
 
 function toItem(docData: PushNotificationDoc): PushNotificationItem {
+  const rawRead =
+    typeof docData.is_read === 'boolean'
+      ? docData.is_read
+      : Boolean((docData as { read?: unknown }).read)
+
   return {
     id: docData.id,
-    title: docData.title,
+    title: docData.title ?? '',
     body: docData.body ?? '',
-    // 링크/식별자 키 정규화
     noticeLink: docData.noticeLink || docData.link,
     noticeId: docData.noticeId || docData.content_hash || docData.target_id,
     category: docData.category,
     department: docData.department,
-    read: docData.is_read ?? false,
-    // 우선순위: createdAt > sent_at > saved_at > published_at
+    read: rawRead,
     createdAtMs:
       (docData.createdAt?.toMillis?.() as number | undefined) ??
       (docData.sent_at?.toMillis?.() as number | undefined) ??
@@ -59,8 +63,9 @@ export function useFetchNotification(
   options: UseFetchNotificationOptions = {}
 ) {
   const { getPushToken } = usePushNotifications()
-  const pageSize = options.pageSize ?? 50
-  const enableRealtime = options.realtime ?? true
+  const pageSize = options.pageSize ?? 20
+  const enableRealtime = options.realtime ?? false
+  const filterUnread = Boolean(options.filterUnread)
 
   const [loading, setLoading] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
@@ -68,7 +73,6 @@ export function useFetchNotification(
   const [loadingMore, setLoadingMore] = useState<boolean>(false)
   const [hasMore, setHasMore] = useState<boolean>(true)
 
-  // zustand 스토어 액션/상태는 getState로 접근하여 디펜던시 루프를 방지
   const getCacheState = useNotificationCacheStore.getState
 
   const tokenRef = useRef<string | null>(null)
@@ -93,8 +97,7 @@ export function useFetchNotification(
         return
       }
 
-      // 캐시 하이드레이트 (SWR: stale 먼저 보여주기)
-      const scope: NotificationScope = options.filterUnread ? 'unread' : 'all'
+      const scope: NotificationScope = filterUnread ? 'unread' : 'all'
       const cacheState = getCacheState()
       if (cacheState.token !== token) cacheState.setToken(token)
       const cached = cacheState.scopes[scope]
@@ -109,10 +112,52 @@ export function useFetchNotification(
         token,
         'notifications'
       )
-      const base = options.filterUnread
+      const base = filterUnread
         ? query(col, where('is_read', '==', false))
         : query(col)
       const q = query(base, orderBy('createdAt', 'desc'), limit(pageSize))
+
+      // realtime 모드일 때는 getDocs + onSnapshot 이중 읽기를 하지 않고 onSnapshot 단일 구독만 사용
+      if (enableRealtime) {
+        unsubRef.current?.()
+        unsubRef.current = onSnapshot(
+          q,
+          (ss) => {
+            const firstPage = ss.docs.map((d) =>
+              toItem({
+                id: d.id,
+                ...(d.data() as Omit<PushNotificationDoc, 'id'>),
+              })
+            )
+            // 페이지네이션으로 추가 로드된 하위 항목이 사라지지 않도록 병합
+            setItems((prev) => {
+              const firstIds = new Set(firstPage.map((x) => x.id))
+              const tail = prev.filter((x) => !firstIds.has(x.id))
+              return [...firstPage, ...tail]
+            })
+            if (!lastDocRef.current && ss.docs.length > 0) {
+              lastDocRef.current = ss.docs[ss.docs.length - 1]
+            }
+            setHasMore(ss.docs.length === pageSize)
+
+            const last = ss.docs[ss.docs.length - 1]
+            const lastCreatedAt =
+              (last?.get?.('createdAt')?.toMillis?.() as number | undefined) ??
+              null
+            getCacheState().setScopeData(scope, firstPage, {
+              lastCreatedAt,
+              lastId: last?.id ?? null,
+            })
+            setLoading(false)
+          },
+          (err) => {
+            devWarn('[useFetchNotification] snapshot error:', err)
+            setError('알림을 불러오지 못했어요.')
+            setLoading(false)
+          }
+        )
+        return
+      }
 
       const snap = await getDocs(q)
       const data: PushNotificationItem[] = snap.docs.map((d) =>
@@ -124,7 +169,6 @@ export function useFetchNotification(
         snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null
       setHasMore(snap.docs.length === pageSize)
 
-      // 캐시 덮어쓰기
       const last = snap.docs[snap.docs.length - 1]
       const lastCreatedAt =
         (last?.get?.('createdAt')?.toMillis?.() as number | undefined) ?? null
@@ -132,43 +176,13 @@ export function useFetchNotification(
         lastCreatedAt,
         lastId: last?.id ?? null,
       })
-
-      if (enableRealtime) {
-        unsubRef.current?.()
-        unsubRef.current = onSnapshot(q, (ss) => {
-          const next = ss.docs.map((d) =>
-            toItem({
-              id: d.id,
-              ...(d.data() as Omit<PushNotificationDoc, 'id'>),
-            })
-          )
-          setItems(next)
-          lastDocRef.current =
-            ss.docs.length > 0 ? ss.docs[ss.docs.length - 1] : null
-          setHasMore(ss.docs.length === pageSize)
-
-          const l = ss.docs[ss.docs.length - 1]
-          const lCreatedAt =
-            (l?.get?.('createdAt')?.toMillis?.() as number | undefined) ?? null
-          getCacheState().setScopeData(scope, next, {
-            lastCreatedAt: lCreatedAt,
-            lastId: l?.id ?? null,
-          })
-        })
-      }
+      setLoading(false)
     } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : String(e)
-      setError(message || '알림을 불러오지 못했어요')
-    } finally {
+      devWarn('[useFetchNotification] load error:', e)
+      setError('알림을 불러오지 못했어요.')
       setLoading(false)
     }
-  }, [
-    enableRealtime,
-    fetchToken,
-    pageSize,
-    options.filterUnread,
-    getCacheState,
-  ])
+  }, [enableRealtime, fetchToken, pageSize, filterUnread, getCacheState])
 
   const loadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return
@@ -180,14 +194,14 @@ export function useFetchNotification(
         return
       }
       const firestoreDb = requireDb()
-      const scope: NotificationScope = options.filterUnread ? 'unread' : 'all'
+      const scope: NotificationScope = filterUnread ? 'unread' : 'all'
       const col = collection(
         firestoreDb,
         'device_tokens',
         token,
         'notifications'
       )
-      const base = options.filterUnread
+      const base = filterUnread
         ? query(col, where('is_read', '==', false))
         : query(col)
 
@@ -205,7 +219,11 @@ export function useFetchNotification(
         toItem({ id: d.id, ...(d.data() as Omit<PushNotificationDoc, 'id'>) })
       )
 
-      setItems((prev) => [...prev, ...data])
+      setItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id))
+        const uniqueNext = data.filter((x) => !seen.has(x.id))
+        return [...prev, ...uniqueNext]
+      })
       lastDocRef.current =
         snap.docs.length > 0
           ? snap.docs[snap.docs.length - 1]
@@ -225,16 +243,10 @@ export function useFetchNotification(
     } finally {
       setLoadingMore(false)
     }
-  }, [
-    fetchToken,
-    hasMore,
-    loadingMore,
-    options.filterUnread,
-    pageSize,
-    getCacheState,
-  ])
+  }, [fetchToken, hasMore, loadingMore, filterUnread, pageSize, getCacheState])
 
   useEffect(() => {
+    lastDocRef.current = null
     load()
     return () => {
       unsubRef.current?.()
@@ -244,6 +256,15 @@ export function useFetchNotification(
   const markAsRead = useCallback(
     async (id: string) => {
       if (!id) return
+      // 낙관적 UI 업데이트
+      setItems((prev) =>
+        filterUnread
+          ? prev.filter((x) => x.id !== id)
+          : prev.map((x) => (x.id === id ? { ...x, read: true } : x))
+      )
+      getCacheState().updateItem('all', id, { read: true })
+      getCacheState().removeItem('unread', id)
+
       try {
         const token = tokenRef.current ?? (await fetchToken())
         if (!token) return
@@ -256,43 +277,40 @@ export function useFetchNotification(
           'notifications',
           id
         )
-
         await updateDoc(ref, { is_read: true })
-        setItems((prev) =>
-          prev.map((x) => (x.id === id ? { ...x, read: true } : x))
-        )
-        const scope: NotificationScope = options.filterUnread ? 'unread' : 'all'
-        getCacheState().updateItem(scope, id, { read: true })
       } catch (e) {
-        console.error('[useFetchNotification] markAsRead error', e)
+        devWarn('[useFetchNotification] markAsRead error', e)
       }
     },
-    [fetchToken, options.filterUnread, getCacheState]
+    [fetchToken, filterUnread, getCacheState]
   )
 
   const markAllAsRead = useCallback(async () => {
+    const unreadItems = items.filter((x) => !x.read)
+    if (unreadItems.length === 0) return
+
+    setItems((prev) =>
+      filterUnread ? [] : prev.map((x) => ({ ...x, read: true }))
+    )
+    getCacheState().markAllReadInCache()
+
     try {
       const token = tokenRef.current ?? (await fetchToken())
       if (!token) return
 
       const firestoreDb = requireDb()
-      const current = items.filter((x) => !x.read)
-
       await Promise.all(
-        current.map((x) =>
+        unreadItems.map((x) =>
           updateDoc(
             doc(firestoreDb, 'device_tokens', token, 'notifications', x.id),
-            {
-              is_read: true,
-            }
+            { is_read: true }
           )
         )
       )
-      setItems((prev) => prev.map((x) => ({ ...x, read: true })))
     } catch (e) {
-      console.error('[useFetchNotification] markAllAsRead error', e)
+      devWarn('[useFetchNotification] markAllAsRead error', e)
     }
-  }, [items, fetchToken])
+  }, [items, fetchToken, filterUnread, getCacheState])
 
   const deleteNotification = useCallback(
     async (id: string) => {
@@ -312,14 +330,14 @@ export function useFetchNotification(
         await deleteDoc(ref)
 
         setItems((prev) => prev.filter((x) => x.id !== id))
-        const scope: NotificationScope = options.filterUnread ? 'unread' : 'all'
-        getCacheState().removeItem(scope, id)
+        getCacheState().removeItem('all', id)
+        getCacheState().removeItem('unread', id)
       } catch (e) {
-        console.error('[useFetchNotification] deleteNotification error', e)
+        devWarn('[useFetchNotification] deleteNotification error', e)
         throw e
       }
     },
-    [fetchToken, options.filterUnread, getCacheState]
+    [fetchToken, getCacheState]
   )
 
   const deleteAllNotifications = useCallback(async () => {
@@ -335,48 +353,26 @@ export function useFetchNotification(
         'notifications'
       )
 
-      // 현재 탭에 따라 필터링
-      let q
-      if (options.filterUnread) {
-        // 안 읽음 탭: 안 읽은 알림만 삭제
-        q = query(notificationsRef, where('is_read', '==', false))
-      } else {
-        // 전체 탭: 모든 알림 삭제
-        q = query(notificationsRef)
-      }
+      const q = filterUnread
+        ? query(notificationsRef, where('is_read', '==', false))
+        : query(notificationsRef)
 
       const snapshot = await getDocs(q)
-      const deletePromises = snapshot.docs.map((docSnapshot) =>
-        deleteDoc(docSnapshot.ref)
-      )
+      await Promise.all(snapshot.docs.map((d) => deleteDoc(d.ref)))
 
-      await Promise.all(deletePromises)
-
-      // 상태 업데이트
-      if (options.filterUnread) {
-        setItems((prev) => prev.filter((x) => x.read))
+      if (filterUnread) {
+        setItems([])
+        getCacheState().clearScope('unread')
       } else {
         setItems([])
-      }
-
-      // 캐시 업데이트
-      const scope: NotificationScope = options.filterUnread ? 'unread' : 'all'
-      if (options.filterUnread) {
-        // 안 읽은 항목만 캐시에서 제거
-        items.forEach((item) => {
-          if (!item.read) {
-            getCacheState().removeItem(scope, item.id)
-          }
-        })
-      } else {
-        // 전체 캐시 클리어
-        getCacheState().clearScope(scope)
+        getCacheState().clearScope('all')
+        getCacheState().clearScope('unread')
       }
     } catch (e) {
-      console.error('[useFetchNotification] deleteAllNotifications error', e)
+      devWarn('[useFetchNotification] deleteAllNotifications error', e)
       throw e
     }
-  }, [fetchToken, options.filterUnread, items, getCacheState])
+  }, [fetchToken, filterUnread, getCacheState])
 
   const unreadCount = useMemo(
     () => items.filter((x) => !x.read).length,

@@ -1,58 +1,168 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { doc, increment, updateDoc } from 'firebase/firestore'
+import {
+  collection,
+  doc,
+  getDocs,
+  increment,
+  limit,
+  query,
+  updateDoc,
+  where,
+} from 'firebase/firestore'
 
 import { requireDb } from '@/config/firebaseConfig'
+import { devWarn } from '@/utils/security'
 
-const STORAGE_KEY = 'pendingScrapIncrements'
+const PENDING_KEY = 'pendingScrapIncrements'
 
-type PendingOp = {
-  id: string // notice content_hash
+export type PendingScrapOp = {
+  contentHash: string
+  targetId?: string
   delta: 1 | -1
 }
 
-async function readQueue(): Promise<PendingOp[]> {
+type LegacyPendingOp = {
+  id?: string
+  contentHash?: string
+  targetId?: string
+  delta: 1 | -1
+}
+
+async function readQueue(): Promise<PendingScrapOp[]> {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY)
-    return raw ? (JSON.parse(raw) as PendingOp[]) : []
+    const raw = await AsyncStorage.getItem(PENDING_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as LegacyPendingOp[]
+    if (!Array.isArray(parsed)) return []
+
+    return parsed
+      .filter((item) => item && (item.contentHash || item.id))
+      .map((item) => ({
+        contentHash: item.contentHash ?? item.id ?? '',
+        targetId: item.targetId,
+        delta: item.delta === -1 ? -1 : 1,
+      }))
   } catch {
     return []
   }
 }
 
-async function writeQueue(queue: PendingOp[]) {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(queue))
+async function writeQueue(queue: PendingScrapOp[]): Promise<void> {
+  try {
+    if (queue.length === 0) {
+      await AsyncStorage.removeItem(PENDING_KEY)
+    } else {
+      await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(queue))
+    }
+  } catch (error) {
+    devWarn('[scrapSync] writeQueue failed:', error)
+  }
 }
 
-export async function enqueueScrapDelta(id: string, delta: 1 | -1) {
+/**
+ * Firestore notices 문서의 scrap_count를 비용 최적화(target_id 직접 업데이트 우선)로 갱신합니다.
+ * 기존 버그였던 "문서 없을 때 빈 notices 문서 생성"을 제거해 컬렉션 오염을 방지합니다.
+ */
+export async function applyNoticeScrapDelta(params: {
+  contentHash: string
+  targetId?: string
+  delta: number
+}): Promise<boolean> {
+  if (params.delta === 0) return true
+  const firestoreDb = requireDb()
+
+  // 1) target_id가 있으면 getDocs 조회 없이 즉시 1-write로 처리 (Firestore Read 50% 절감)
+  if (params.targetId) {
+    try {
+      await updateDoc(doc(firestoreDb, 'notices', params.targetId), {
+        scrap_count: increment(params.delta),
+      })
+      return true
+    } catch {
+      // target_id가 문서 ID와 다르거나 삭제된 경우 content_hash 조회로 폴백
+    }
+  }
+
+  // 2) content_hash로 기존 문서 조회 후 업데이트 (없는 문서는 생성하지 않음)
+  const noticesRef = collection(firestoreDb, 'notices')
+  const q = query(
+    noticesRef,
+    where('content_hash', '==', params.contentHash),
+    limit(1)
+  )
+  const snapshot = await getDocs(q)
+  if (snapshot.empty) {
+    return false
+  }
+
+  await updateDoc(snapshot.docs[0].ref, {
+    scrap_count: increment(params.delta),
+  })
+  return true
+}
+
+export async function enqueueScrapDelta(
+  contentHash: string,
+  delta: 1 | -1,
+  targetId?: string
+): Promise<void> {
   const queue = await readQueue()
-  queue.push({ id, delta })
+  queue.push({ contentHash, targetId, delta })
   await writeQueue(queue)
 }
 
+/**
+ * 오프라인 대기 큐를 안전하게 플러시합니다.
+ * 항목별 성공/실패를 추적하여 부분 실패 시에도 이미 반영된 항목이 중복 재실행되지 않습니다.
+ */
 export async function flushScrapQueue(): Promise<void> {
   const queue = await readQueue()
   if (queue.length === 0) return
 
-  // 병합: 같은 id에 대한 다중 연산을 합산하여 최소 호출
-  const merged = new Map<string, number>()
-  for (const { id, delta } of queue) {
-    merged.set(id, (merged.get(id) ?? 0) + delta)
-  }
+  const aggregated = new Map<
+    string,
+    { contentHash: string; targetId?: string; totalDelta: number }
+  >()
 
-  // 적용
-  const firestoreDb = requireDb()
-
-  for (const [id, totalDelta] of merged.entries()) {
-    if (!totalDelta) continue
-    try {
-      const ref = doc(firestoreDb, 'notices', id)
-      await updateDoc(ref, { scrap_count: increment(totalDelta) })
-    } catch {
-      // 실패 시 남겨두기 위해 조기 종료
-      return
+  for (const op of queue) {
+    const existing = aggregated.get(op.contentHash)
+    if (existing) {
+      existing.totalDelta += op.delta
+      if (!existing.targetId && op.targetId) {
+        existing.targetId = op.targetId
+      }
+    } else {
+      aggregated.set(op.contentHash, {
+        contentHash: op.contentHash,
+        targetId: op.targetId,
+        totalDelta: op.delta,
+      })
     }
   }
 
-  // 모두 성공한 경우에만 큐 제거
-  await writeQueue([])
+  const remaining: PendingScrapOp[] = []
+
+  for (const entry of aggregated.values()) {
+    if (entry.totalDelta === 0) continue
+    try {
+      await applyNoticeScrapDelta({
+        contentHash: entry.contentHash,
+        targetId: entry.targetId,
+        delta: entry.totalDelta,
+      })
+    } catch (error) {
+      devWarn('[scrapSync] flush item failed, keeping in queue:', error)
+      const sign: 1 | -1 = entry.totalDelta > 0 ? 1 : -1
+      const count = Math.abs(entry.totalDelta)
+      for (let i = 0; i < count; i += 1) {
+        remaining.push({
+          contentHash: entry.contentHash,
+          targetId: entry.targetId,
+          delta: sign,
+        })
+      }
+    }
+  }
+
+  await writeQueue(remaining)
 }

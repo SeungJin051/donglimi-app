@@ -9,8 +9,15 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        'deu-light-blue': '#0158a6',
-        'deu-strong-blue': '#093a87',
+        'deu-light-blue': '#1B64DA',
+        'deu-strong-blue': '#0F4BB5',
+      },
+      fontFamily: {
+        pretendard: ['Pretendard-Regular'],
+        'pretendard-medium': ['Pretendard-Medium'],
+        'pretendard-semibold': ['Pretendard-SemiBold'],
+        'pretendard-bold': ['Pretendard-Bold'],
+        'pretendard-extrabold': ['Pretendard-ExtraBold'],
       },
     },
   },

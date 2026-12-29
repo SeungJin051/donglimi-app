@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useRouter, useSegments } from 'expo-router'
 
+import { devWarn } from '@/utils/security'
+
 // AsyncStorage 키
 const ONBOARDING_KEY = 'hasSeenOnboarding'
 
@@ -32,7 +34,7 @@ export function useOnboarding() {
         const value = await AsyncStorage.getItem(ONBOARDING_KEY)
         setIsOnboardingComplete(value === 'true')
       } catch (error) {
-        console.error('온보딩 상태 확인 실패:', error)
+        devWarn('[useOnboarding] status check failed:', error)
         setIsOnboardingComplete(false)
       }
     }

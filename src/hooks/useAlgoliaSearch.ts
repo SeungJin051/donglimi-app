@@ -1,89 +1,122 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import {
-  searchClient,
+  isAlgoliaConfigured,
   NOTICES_INDEX,
+  searchClient,
   searchConfig,
 } from '@/config/algoliaConfig'
 import { Notice } from '@/types/notice.type'
 import { mapAlgoliaHitsToNotices } from '@/utils/noticeMappers'
+import { devWarn, sanitizeUserText } from '@/utils/security'
 
-/**
- * Algolia 검색을 위한 React Custom Hook
- * @returns {UseAlgoliaSearchReturn} 검색 결과, 로딩 상태, 에러,
- * 검색 실행 함수(search), 결과 초기화 함수(clearResults)를 반환합니다.
- */
-interface UseAlgoliaSearchReturn {
-  searchResults: Notice[]
-  isLoading: boolean
-  error: string | null
-  search: (query: string) => Promise<void>
-  clearResults: () => void
-}
-
-export const useAlgoliaSearch = (): UseAlgoliaSearchReturn => {
-  const [searchResults, setSearchResults] = useState<Notice[]>([])
+export const useAlgoliaSearch = () => {
+  const [results, setResults] = useState<Notice[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [totalHits, setTotalHits] = useState(0)
+  const latestReqIdRef = useRef(0)
 
-  const search = async (query: string) => {
-    if (!query.trim()) {
-      setSearchResults([])
-      setError(null)
-      return
-    }
-
-    setIsLoading(true)
-    setError(null)
-
-    try {
-      const searchParams = {
-        query: query.trim(),
-        hitsPerPage: searchConfig.hitsPerPage,
-        attributesToRetrieve: searchConfig.attributesToRetrieve,
+  const search = useCallback(
+    async (
+      query: string,
+      options?: {
+        department?: string
+        category?: string
+        hitsPerPage?: number
       }
+    ) => {
+      const cleaned = sanitizeUserText(query, 80)
 
-      const response = await searchClient.search({
-        requests: [
-          {
-            indexName: NOTICES_INDEX,
-            ...searchParams,
-          },
-        ],
-      })
-
-      const result = response.results[0]
-      if (!result) {
-        setSearchResults([])
+      if (!cleaned) {
+        setResults([])
+        setTotalHits(0)
+        setError(null)
         return
       }
 
-      if ('hits' in result && Array.isArray(result.hits)) {
-        setSearchResults(mapAlgoliaHitsToNotices(result.hits))
-      } else {
-        setSearchResults([])
+      if (!isAlgoliaConfigured || !searchClient) {
+        setError('검색 서비스를 준비 중이에요.')
+        setResults([])
+        setTotalHits(0)
+        return
       }
-    } catch (err) {
-      console.error('Algolia search error:', err)
-      setError(
-        err instanceof Error ? err.message : '검색 중 오류가 발생했습니다.'
-      )
-      setSearchResults([])
-    } finally {
-      setIsLoading(false)
-    }
-  }
 
-  const clearResults = () => {
-    setSearchResults([])
+      const reqId = ++latestReqIdRef.current
+      setIsLoading(true)
+      setError(null)
+
+      try {
+        const filters: string[] = []
+        if (options?.department) {
+          const safeDept = options.department.replace(/"/g, '')
+          filters.push(`department:"${safeDept}"`)
+        }
+        if (options?.category) {
+          const safeCat = options.category.replace(/"/g, '')
+          filters.push(`category:"${safeCat}"`)
+        }
+
+        const searchParams: {
+          indexName: string
+          query: string
+          hitsPerPage: number
+          attributesToRetrieve: string[]
+          filters?: string
+        } = {
+          indexName: NOTICES_INDEX,
+          query: cleaned,
+          hitsPerPage: options?.hitsPerPage ?? searchConfig.hitsPerPage,
+          attributesToRetrieve: searchConfig.attributesToRetrieve,
+        }
+
+        if (filters.length > 0) {
+          searchParams.filters = filters.join(' AND ')
+        }
+
+        const response = await searchClient.search({
+          requests: [searchParams],
+        })
+
+        // 오래된 비동기 응답 무시 (race condition 방지)
+        if (reqId !== latestReqIdRef.current) return
+
+        const firstResult = response.results[0]
+        if (firstResult && 'hits' in firstResult) {
+          const mapped = mapAlgoliaHitsToNotices(firstResult.hits)
+          setResults(mapped)
+          setTotalHits(firstResult.nbHits ?? mapped.length)
+        } else {
+          setResults([])
+          setTotalHits(0)
+        }
+      } catch (err) {
+        if (reqId !== latestReqIdRef.current) return
+        devWarn('[useAlgoliaSearch] search failed:', err)
+        setError('검색 중 오류가 발생했어요. 잠시 후 다시 시도해주세요.')
+        setResults([])
+        setTotalHits(0)
+      } finally {
+        if (reqId === latestReqIdRef.current) {
+          setIsLoading(false)
+        }
+      }
+    },
+    []
+  )
+
+  const clearResults = useCallback(() => {
+    latestReqIdRef.current += 1
+    setResults([])
+    setTotalHits(0)
     setError(null)
-    setIsLoading(false)
-  }
+  }, [])
 
   return {
-    searchResults,
+    results,
     isLoading,
     error,
+    totalHits,
     search,
     clearResults,
   }

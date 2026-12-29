@@ -1,30 +1,51 @@
+import React from 'react'
+
 import { Ionicons } from '@expo/vector-icons'
-import { router } from 'expo-router'
-import { View, Platform, TouchableOpacity, Text } from 'react-native'
+import { useRouter } from 'expo-router'
+import { TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-export default function NotificationSettingHeader() {
-  const { top } = useSafeAreaInsets()
+import { AppText } from '@/components/ui/primitives'
+import { pressOpacity, tabHeaderLayout, useTheme } from '@/theme'
+
+interface NotificationSettingHeaderProps {
+  title?: string
+}
+
+export function NotificationSettingHeader({
+  title = '알림 구독 설정',
+}: NotificationSettingHeaderProps) {
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
 
   return (
     <View
       style={{
-        paddingTop: (Platform.OS === 'android' ? top + 10 : top) || top,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: 'white',
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
+        paddingBottom: 8,
         paddingHorizontal: 16,
-        paddingBottom: 5,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
       }}
     >
-      <View className="flex-1">
-        <View className="flex-row items-center gap-4 bg-white">
-          <TouchableOpacity onPress={() => router.back()}>
-            <Ionicons name="arrow-back" size={24} color="black" />
-          </TouchableOpacity>
-          <Text className="text-2xl font-semibold">알림 설정</Text>
-        </View>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        <TouchableOpacity
+          onPress={() => router.back()}
+          activeOpacity={pressOpacity.icon}
+          className="h-9 w-9 items-center justify-center rounded-xl"
+          accessibilityLabel="뒤로 가기"
+        >
+          <Ionicons name="chevron-back" size={24} color={theme.text.strong} />
+        </TouchableOpacity>
+        <AppText variant="body16Bold" color={theme.text.strong}>
+          {title}
+        </AppText>
+        <View className="h-9 w-9" />
       </View>
     </View>
   )

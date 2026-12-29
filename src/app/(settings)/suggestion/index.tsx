@@ -1,254 +1,279 @@
-import { useState, useCallback } from 'react'
+import React, { useCallback, useState } from 'react'
 
-import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons'
-import { useFocusEffect } from '@react-navigation/native'
-import { router } from 'expo-router'
+import { Ionicons } from '@expo/vector-icons'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import {
-  ScrollView,
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import SettingDetailHeader from '@/components/layout/SettingDetailHeader/SettingDetailHeader'
+import { SettingDetailHeader } from '@/components/layout/SettingDetailHeader/SettingDetailHeader'
+import { AppText, Button } from '@/components/ui/primitives'
 import { requireDb } from '@/config/firebaseConfig'
 import { useInternetStatus } from '@/hooks/useInternetStatus'
+import { fontFamily, pressOpacity, radius, useTheme } from '@/theme'
+import { devWarn, sanitizeUserText } from '@/utils/security'
 import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
-const suggestionTypes = [
+type SuggestionType = 'bug' | 'feature' | 'ui' | 'etc'
+
+const SUGGESTION_TYPES: {
+  id: SuggestionType
+  title: string
+  desc: string
+  icon: keyof typeof Ionicons.glyphMap
+}[] = [
   {
     id: 'bug',
-    label: '버그 신고',
-    renderIcon: (active: boolean) => (
-      <MaterialCommunityIcons
-        name="bug-outline"
-        size={36}
-        color={active ? '#1D4ED8' : '#111827'}
-      />
-    ),
+    title: '오류 제보',
+    desc: '앱이 멈추거나 화면이 이상해요',
+    icon: 'bug-outline',
   },
   {
     id: 'feature',
-    label: '기능 제안',
-    renderIcon: (active: boolean) => (
-      <Ionicons
-        name="bulb-outline"
-        size={36}
-        color={active ? '#1D4ED8' : '#111827'}
-      />
-    ),
+    title: '기능 제안',
+    desc: '이런 기능이 있으면 좋겠어요',
+    icon: 'bulb-outline',
   },
   {
     id: 'ui',
-    label: 'UI/UX',
-    renderIcon: (active: boolean) => (
-      <Ionicons
-        name="color-palette-outline"
-        size={36}
-        color={active ? '#1D4ED8' : '#111827'}
-      />
-    ),
+    title: '디자인 · UX',
+    desc: '화면이나 사용성을 개선해 주세요',
+    icon: 'color-palette-outline',
   },
   {
     id: 'etc',
-    label: '기타 문의',
-    renderIcon: (active: boolean) => (
-      <Ionicons
-        name="document-text-outline"
-        size={36}
-        color={active ? '#1D4ED8' : '#111827'}
-      />
-    ),
+    title: '기타 문의',
+    desc: '그 외 궁금한 점이나 의견이에요',
+    icon: 'chatbox-ellipses-outline',
   },
 ]
 
 export default function SuggestionScreen() {
-  const [selectedType, setSelectedType] = useState<string>('')
-  const [title, setTitle] = useState('')
-  const [content, setContent] = useState('')
-  const [isSubmitting, setIsSubmitting] = useState(false)
-  const [step, setStep] = useState<1 | 2>(1)
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
   const { isOnline } = useInternetStatus()
 
-  // 화면 재진입 시 항상 STEP 1부터 시작
+  const [selectedType, setSelectedType] = useState<SuggestionType | null>(null)
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
   useFocusEffect(
     useCallback(() => {
-      setStep(1)
-      return undefined
+      setSelectedType(null)
+      setTitle('')
+      setContent('')
     }, [])
   )
 
-  // 건의사항 전송
+  const cleanedTitle = sanitizeUserText(title, 100)
+  const cleanedContent = sanitizeUserText(content, 1000, {
+    allowNewlines: true,
+  })
+  const canSubmit =
+    Boolean(selectedType) &&
+    cleanedTitle.length >= 5 &&
+    cleanedContent.length >= 5
+
   const handleSubmit = async () => {
-    // 오프라인이면 전송 차단 + 토스트
-    if (isOnline === false) {
-      showInfoToast(
-        '오프라인 상태입니다',
-        '네트워크 연결 후 다시 시도해 주세요.'
-      )
+    if (!canSubmit || submitting) return
+    if (!isOnline) {
+      showInfoToast('오프라인 상태예요', '인터넷 연결 후 다시 시도해 주세요.')
       return
     }
 
-    setIsSubmitting(true)
-
+    setSubmitting(true)
     try {
       const firestoreDb = requireDb()
       await addDoc(collection(firestoreDb, 'suggestions'), {
         type: selectedType,
-        title: title.trim(),
-        content: content.trim(),
-        timestamp: serverTimestamp(), // 서버 기준 시간
+        title: cleanedTitle,
+        content: cleanedContent,
+        timestamp: serverTimestamp(),
       })
-
-      showSuccessToast('소중한 의견 감사합니다!')
+      showSuccessToast('소중한 의견을 전달했어요', '빠르게 검토해 반영할게요.')
       router.back()
     } catch (error) {
-      console.error('건의사항 전송 실패:', error)
-      Alert.alert('전송 실패', '잠시 후 다시 시도해주세요.')
+      devWarn('[SuggestionScreen] submit failed:', error)
+      Alert.alert(
+        '전송 실패',
+        '건의사항을 전송하지 못했어요. 잠시 후 다시 시도해 주세요.'
+      )
     } finally {
-      setIsSubmitting(false)
+      setSubmitting(false)
     }
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-white">
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
       <SettingDetailHeader title="건의하기" />
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         className="flex-1"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView
-          className="flex-1 px-4 pt-4"
-          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ padding: 20, gap: 20, paddingBottom: 32 }}
+          keyboardShouldPersistTaps="handled"
         >
-          {step === 1 ? (
-            <>
-              <View className="mb-4">
-                <Text className="text-base font-semibold text-deu-light-blue">
-                  STEP 1
-                </Text>
-                <Text className="mt-1 text-2xl font-bold text-gray-900">
-                  어떤 불편함을 겪으셨나요?
-                </Text>
-              </View>
+          {/* 유형 선택 */}
+          <View>
+            <AppText
+              variant="body15Bold"
+              color={theme.text.strong}
+              className="mb-2.5"
+            >
+              어떤 내용인가요?
+            </AppText>
+            <View className="flex-row flex-wrap justify-between gap-y-2.5">
+              {SUGGESTION_TYPES.map((item) => {
+                const isSelected = selectedType === item.id
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    activeOpacity={pressOpacity.card}
+                    onPress={() => setSelectedType(item.id)}
+                    className="w-[48.5%] p-3.5"
+                    style={{
+                      backgroundColor: isSelected
+                        ? theme.brand.bg
+                        : theme.background.layer1,
+                      borderRadius: radius.md,
+                      borderWidth: 1,
+                      borderColor: isSelected
+                        ? theme.brand.normal
+                        : theme.line.normal,
+                    }}
+                  >
+                    <Ionicons
+                      name={item.icon}
+                      size={22}
+                      color={
+                        isSelected ? theme.brand.normal : theme.text.neutral
+                      }
+                    />
+                    <AppText
+                      variant="body14Bold"
+                      color={
+                        isSelected ? theme.brand.strong : theme.text.strong
+                      }
+                      className="mt-2"
+                    >
+                      {item.title}
+                    </AppText>
+                    <AppText
+                      variant="caption12"
+                      color={theme.text.alternative}
+                      className="mt-0.5"
+                    >
+                      {item.desc}
+                    </AppText>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+          </View>
 
-              {/* 문의 유형 선택 (2x2, 큰 카드, Expo 아이콘) */}
-              <View className="mb-8">
-                <View className="flex-row flex-wrap justify-between gap-y-3">
-                  {suggestionTypes.map((type) => {
-                    const active = selectedType === type.id
-                    const borderCls = active
-                      ? 'border-blue-500 bg-blue-50'
-                      : 'border-gray-200 bg-white'
-                    const textCls = active ? 'text-blue-700' : 'text-gray-900'
-                    // 좌측 상단(버그), 우측 하단(기타) 위치를 자연스러운 2x2로 배치
-                    return (
-                      <TouchableOpacity
-                        key={type.id}
-                        onPress={() => setSelectedType(type.id)}
-                        className={`h-32 w-[48%] items-center justify-center rounded-2xl border ${borderCls}`}
-                      >
-                        {type.renderIcon(active)}
-                        <Text
-                          className={`mt-2 text-base font-semibold ${textCls}`}
-                        >
-                          {type.label}
-                        </Text>
-                      </TouchableOpacity>
-                    )
-                  })}
-                </View>
-              </View>
-
-              {/* 다음 버튼 */}
-              <TouchableOpacity
-                className={`mb-8 rounded-xl p-4 ${!selectedType ? 'bg-gray-300' : 'bg-deu-light-blue'}`}
-                disabled={!selectedType}
-                onPress={() => setStep(2)}
+          {/* 제목 */}
+          <View>
+            <View className="mb-2 flex-row items-center justify-between">
+              <AppText variant="body14Bold" color={theme.text.strong}>
+                제목
+              </AppText>
+              <AppText
+                variant="caption12"
+                color={theme.text.alternative}
+                tabular
               >
-                <Text className="text-center text-lg font-semibold text-white">
-                  다음
-                </Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <>
-              <View className="mb-4">
-                <Text className="text-base font-semibold text-deu-light-blue">
-                  STEP 2
-                </Text>
-                <Text className="mt-1 text-2xl font-bold text-gray-900">
-                  자세한 내용을 입력해주세요.
-                </Text>
-              </View>
+                {title.length} / 100
+              </AppText>
+            </View>
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              maxLength={100}
+              placeholder="5자 이상 입력해 주세요"
+              placeholderTextColor={theme.text.alternative}
+              style={{
+                backgroundColor: theme.background.layer1,
+                borderWidth: 1,
+                borderColor: theme.line.strong,
+                borderRadius: radius.sm,
+                paddingHorizontal: 14,
+                height: 46,
+                color: theme.text.strong,
+                fontFamily: fontFamily.regular,
+                fontSize: 15,
+              }}
+            />
+          </View>
 
-              {/* 제목 입력 */}
-              <View className="mb-6">
-                <Text className="mb-3 text-lg font-semibold text-gray-900">
-                  제목
-                </Text>
-                <TextInput
-                  className="rounded-xl border border-gray-200 bg-white p-4 text-base"
-                  placeholder="제목을 입력해주세요 (최소 5자)"
-                  value={title}
-                  onChangeText={setTitle}
-                  maxLength={100}
-                />
-              </View>
-
-              {/* 내용 입력 */}
-              <View className="mb-6">
-                <Text className="mb-3 text-lg font-semibold text-gray-900">
-                  내용
-                </Text>
-                <TextInput
-                  className="rounded-xl border border-gray-200 bg-white p-4 text-base"
-                  placeholder="자세한 내용을 입력해주세요 (최소 5자)"
-                  value={content}
-                  onChangeText={setContent}
-                  multiline
-                  textAlignVertical="top"
-                  style={{ height: 150 }}
-                  maxLength={1000}
-                />
-                <Text className="mt-2 text-right text-sm text-gray-500">
-                  {content.length}/1000
-                </Text>
-              </View>
-
-              {/* 전송 버튼 */}
-              <TouchableOpacity
-                className={`mb-8 rounded-xl p-4 ${
-                  isSubmitting ||
-                  !selectedType ||
-                  title.trim().length < 5 ||
-                  content.trim().length < 5
-                    ? 'bg-gray-300'
-                    : 'bg-deu-light-blue'
-                }`}
-                onPress={handleSubmit}
-                disabled={
-                  isSubmitting ||
-                  !selectedType ||
-                  title.trim().length < 5 ||
-                  content.trim().length < 5
-                }
+          {/* 내용 */}
+          <View>
+            <View className="mb-2 flex-row items-center justify-between">
+              <AppText variant="body14Bold" color={theme.text.strong}>
+                상세 내용
+              </AppText>
+              <AppText
+                variant="caption12"
+                color={theme.text.alternative}
+                tabular
               >
-                <Text className="text-center text-lg font-semibold text-white">
-                  {isSubmitting ? '전송 중...' : '건의사항 전송'}
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
+                {content.length} / 1000
+              </AppText>
+            </View>
+            <TextInput
+              value={content}
+              onChangeText={setContent}
+              maxLength={1000}
+              multiline
+              textAlignVertical="top"
+              placeholder="자세히 적어주실수록 빠르게 개선할 수 있어요 (5자 이상)"
+              placeholderTextColor={theme.text.alternative}
+              style={{
+                backgroundColor: theme.background.layer1,
+                borderWidth: 1,
+                borderColor: theme.line.strong,
+                borderRadius: radius.sm,
+                padding: 14,
+                minHeight: 150,
+                color: theme.text.strong,
+                fontFamily: fontFamily.regular,
+                fontSize: 15,
+              }}
+            />
+          </View>
         </ScrollView>
+
+        <View
+          className="px-5 pt-3"
+          style={{
+            paddingBottom: Math.max(insets.bottom, 16),
+            backgroundColor: theme.background.layer1,
+            borderTopWidth: 1,
+            borderTopColor: theme.line.normal,
+          }}
+        >
+          <Button
+            title="건의사항 보내기"
+            disabled={!canSubmit}
+            loading={submitting}
+            onPress={() => void handleSubmit()}
+          />
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   )
 }

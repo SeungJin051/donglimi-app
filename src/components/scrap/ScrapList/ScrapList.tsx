@@ -1,34 +1,61 @@
-import React from 'react'
+import React, { useCallback } from 'react'
 
-import { View, Text, FlatList } from 'react-native'
+import { FlatList } from 'react-native'
 
-import { ScrapListProps } from '@/types/scrapList.types'
+import { ScrapItem } from '@/components/scrap/ScrapItem/ScrapItem'
+import { StateView } from '@/components/ui/primitives'
+import type { Scrap } from '@/store/scrapStore'
 
-import { ScrapItem } from '../ScrapItem/ScrapItem'
+interface ScrapListProps {
+  scraps: Scrap[]
+  hasActiveFilter: boolean
+  onResetFilter: () => void
+}
 
-// 스크랩 리스트 컴포넌트
-export const ScrapList: React.FC<ScrapListProps> = ({ scraps }) => {
-  if (scraps.length === 0) {
-    return (
-      <View className="mx-4 mt-4 items-center justify-center rounded-lg border border-gray-100 bg-white p-6">
-        <Text className="text-xl font-semibold text-gray-900">
-          다시 볼 공지, 여기에 모아두세요
-        </Text>
-        <Text className="mt-2 text-center text-base text-gray-500">
-          중요한 공지를 스크랩하면, {'\n'} 필요할 때마다 이곳에서 바로 찾아볼 수
-          있어요.
-        </Text>
-      </View>
-    )
-  }
+export function ScrapList({
+  scraps,
+  hasActiveFilter,
+  onResetFilter,
+}: ScrapListProps) {
+  const renderItem = useCallback(
+    ({ item }: { item: Scrap }) => <ScrapItem item={item} />,
+    []
+  )
+
+  const keyExtractor = useCallback(
+    (item: Scrap) => `scrap-${item.notice.content_hash}`,
+    []
+  )
 
   return (
     <FlatList
       data={scraps}
-      keyExtractor={(item) => item.notice.content_hash}
-      renderItem={({ item }) => <ScrapItem scrap={item} />}
-      showsVerticalScrollIndicator={true}
-      style={{ flex: 1 }}
+      renderItem={renderItem}
+      keyExtractor={keyExtractor}
+      contentContainerStyle={{ flexGrow: 1, paddingTop: 4, paddingBottom: 28 }}
+      ListEmptyComponent={
+        <StateView
+          icon={hasActiveFilter ? 'search-outline' : 'bookmark-outline'}
+          tone="brand"
+          title={
+            hasActiveFilter
+              ? '조건에 맞는 스크랩이 없어요'
+              : '저장한 공지가 아직 없어요'
+          }
+          description={
+            hasActiveFilter
+              ? '검색어나 게시판 필터를 초기화해 보세요.'
+              : '중요한 공지사항의 북마크 버튼을 눌러 모아둘 수 있어요.'
+          }
+          actionLabel={hasActiveFilter ? '필터 초기화' : undefined}
+          onAction={hasActiveFilter ? onResetFilter : undefined}
+        />
+      }
+      removeClippedSubviews
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      showsVerticalScrollIndicator={false}
     />
   )
 }

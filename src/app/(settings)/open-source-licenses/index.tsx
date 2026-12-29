@@ -1,12 +1,20 @@
-import React, { useState } from 'react'
+import React from 'react'
 
-import { ScrollView, View, Text, TouchableOpacity } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { Ionicons } from '@expo/vector-icons'
+import { ScrollView, TouchableOpacity, View } from 'react-native'
 
-import SettingDetailHeader from '@/components/layout/SettingDetailHeader/SettingDetailHeader'
-import InAppBrowser from '@/components/ui/InAppBrowser/InAppBrowser'
+import { SettingDetailHeader } from '@/components/layout/SettingDetailHeader/SettingDetailHeader'
+import { AppText, Card } from '@/components/ui/primitives'
+import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
+import { pressOpacity, radius, useTheme } from '@/theme'
 
-const licenses = [
+const LICENSES = [
+  {
+    name: 'Pretendard',
+    license: 'SIL Open Font License 1.1',
+    description: '한글·영문 UI 가독성을 위한 오픈소스 산세리프 서체',
+    licenseUrl: 'https://github.com/orioncactus/pretendard/blob/main/LICENSE',
+  },
   {
     name: 'React Native',
     license: 'MIT License',
@@ -36,9 +44,9 @@ const licenses = [
   {
     name: 'AsyncStorage',
     license: 'MIT License',
-    description: 'An unencrypted, asynchronous, key-value storage system',
+    description: 'An asynchronous, persistent key-value storage system',
     licenseUrl:
-      'https://github.com/react-native-async-storage/async-storage/blob/master/LICENSE',
+      'https://github.com/react-native-async-storage/async-storage/blob/main/LICENSE',
   },
   {
     name: 'React Native Safe Area Context',
@@ -48,110 +56,98 @@ const licenses = [
       'https://github.com/th3rdwave/react-native-safe-area-context/blob/main/LICENSE',
   },
   {
-    name: 'React Native Vector Icons',
+    name: 'TanStack Query',
     license: 'MIT License',
-    description: 'Customizable icons for React Native',
-    licenseUrl:
-      'https://github.com/oblador/react-native-vector-icons/blob/master/LICENSE',
-  },
-  {
-    name: 'React Query (TanStack Query)',
-    license: 'MIT License',
-    description: 'Powerful data synchronization for React',
+    description: 'Powerful asynchronous state management for React',
     licenseUrl: 'https://github.com/TanStack/query/blob/main/LICENSE',
   },
   {
     name: 'Zustand',
     license: 'MIT License',
-    description:
-      'A small, fast and scalable bearbones state-management solution',
+    description: 'A small, fast and scalable state-management solution',
     licenseUrl: 'https://github.com/pmndrs/zustand/blob/main/LICENSE',
   },
   {
-    name: 'Tailwind CSS',
+    name: 'Tailwind CSS & NativeWind',
     license: 'MIT License',
-    description: 'A utility-first CSS framework',
-    licenseUrl:
-      'https://github.com/tailwindlabs/tailwindcss/blob/master/LICENSE',
-  },
-  {
-    name: 'NativeWind',
-    license: 'MIT License',
-    description: 'React Native utility-first universal design system',
-    licenseUrl: 'https://github.com/nativewind/nativewind/blob/master/LICENSE',
+    description: 'Utility-first styling system for React Native',
+    licenseUrl: 'https://github.com/nativewind/nativewind/blob/main/LICENSE',
   },
   {
     name: 'React Native Reanimated',
     license: 'MIT License',
     description: "React Native's animation library",
     licenseUrl:
-      'https://github.com/software-mansion/react-native-reanimated/blob/master/LICENSE',
+      'https://github.com/software-mansion/react-native-reanimated/blob/main/LICENSE',
   },
-]
+] as const
 
 export default function OpenSourceLicensesScreen() {
-  const [browserVisible, setBrowserVisible] = useState(false)
-  const [browserUrl, setBrowserUrl] = useState<string | null>(null)
-
-  const handleLicenseClick = (url: string) => {
-    setBrowserUrl(url)
-    setBrowserVisible(true)
-  }
-
-  const handleCloseBrowser = () => {
-    setBrowserVisible(false)
-    setBrowserUrl(null)
-  }
+  const { theme } = useTheme()
+  const { openUrl } = useInAppBrowser()
 
   return (
-    <SafeAreaView className="flex-1 bg-white">
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
       <SettingDetailHeader title="오픈소스 라이선스" />
 
       <ScrollView
-        className="flex-1 px-4 pt-4"
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 36 }}
         showsVerticalScrollIndicator={false}
       >
-        <View className="rounded-xl border border-gray-200 bg-white p-6">
-          <Text className="mb-6 text-base leading-6 text-gray-700">
-            동리미 앱은 다음과 같은 오픈소스 라이브러리를 사용합니다.
-          </Text>
+        <AppText
+          variant="body14"
+          color={theme.text.alternative}
+          className="mb-1 px-1"
+        >
+          동리미 앱은 다음과 같은 오픈소스 소프트웨어를 사용하고 있어요.
+        </AppText>
 
-          {licenses.map((license, index) => (
-            <View
-              key={index}
-              className={`mb-4 rounded-xl border border-gray-200 bg-gray-50 p-4 ${
-                index === licenses.length - 1 ? '' : 'border-b border-gray-200'
-              }`}
-            >
-              <View className="mb-2">
-                <Text className="text-base font-semibold text-gray-900">
-                  {license.name}
-                </Text>
-                <Text className="mt-1 text-sm text-blue-600">
-                  {license.license}
-                </Text>
-              </View>
-              <Text className="mb-2 text-sm text-gray-600">
-                {license.description}
-              </Text>
-              <TouchableOpacity
-                onPress={() => handleLicenseClick(license.licenseUrl)}
-                className="self-start"
+        {LICENSES.map((item) => (
+          <Card key={item.name}>
+            <View className="flex-row items-center justify-between">
+              <AppText variant="body15Bold" color={theme.text.strong}>
+                {item.name}
+              </AppText>
+              <View
+                className="rounded-full px-2 py-0.5"
+                style={{ backgroundColor: theme.brand.weak }}
               >
-                <Text className="text-xs text-blue-600 underline">
-                  라이선스 전문 보기
-                </Text>
-              </TouchableOpacity>
+                <AppText variant="caption12SemiBold" color={theme.brand.strong}>
+                  {item.license}
+                </AppText>
+              </View>
             </View>
-          ))}
-        </View>
+            <AppText
+              variant="body13"
+              color={theme.text.alternative}
+              className="mt-1.5"
+            >
+              {item.description}
+            </AppText>
+            <TouchableOpacity
+              activeOpacity={pressOpacity.icon}
+              onPress={() => openUrl(item.licenseUrl, { title: item.name })}
+              className="mt-2.5 flex-row items-center gap-1 self-start rounded-lg px-2.5 py-1"
+              style={{
+                backgroundColor: theme.background.layer2,
+                borderRadius: radius.xs,
+              }}
+            >
+              <AppText variant="caption12SemiBold" color={theme.brand.strong}>
+                라이선스 전문 보기
+              </AppText>
+              <Ionicons
+                name="open-outline"
+                size={12}
+                color={theme.brand.strong}
+              />
+            </TouchableOpacity>
+          </Card>
+        ))}
       </ScrollView>
-
-      <InAppBrowser
-        visible={browserVisible}
-        url={browserUrl}
-        onClose={handleCloseBrowser}
-      />
-    </SafeAreaView>
+    </View>
   )
 }

@@ -1,12 +1,23 @@
 import 'react-native-gesture-handler'
 import '../../global.css'
 
+import { useEffect } from 'react'
+
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { useFonts } from 'expo-font'
 import { Drawer } from 'expo-router/drawer'
+import * as SplashScreen from 'expo-splash-screen'
+import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 import Toast from 'react-native-toast-message'
 
+import PretendardBold from '@/assets/fonts/Pretendard-Bold.otf'
+import PretendardExtraBold from '@/assets/fonts/Pretendard-ExtraBold.otf'
+import PretendardMedium from '@/assets/fonts/Pretendard-Medium.otf'
+import PretendardRegular from '@/assets/fonts/Pretendard-Regular.otf'
+import PretendardSemiBold from '@/assets/fonts/Pretendard-SemiBold.otf'
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary/ErrorBoundary'
 import HomeDrawer from '@/components/layout/HomeDrawer/HomeDrawer'
 import { RefetchOnReconnectBridge } from '@/components/network/RefetchOnReconnectBridge'
@@ -14,30 +25,46 @@ import { toastConfig } from '@/components/ui/CustomToast/CustomToast'
 import { useAndroidChannel } from '@/hooks/useAndroidChannel'
 import { useNotificationResponseLinkAd } from '@/hooks/useNotificationResponseLinkAd'
 import { useOnboardingCheck } from '@/hooks/useOnboardingCheck'
+import { AdProvider } from '@/providers/AdProvider'
+import { InAppBrowserProvider } from '@/providers/InAppBrowserProvider'
+import { NetworkProvider } from '@/providers/NetworkProvider'
+import { ThemeProvider, useTheme } from '@/theme'
 import { queryClient } from '@/utils/queryClient'
 
-export default function RootLayout() {
-  // 온보딩 체크
+SplashScreen.preventAutoHideAsync().catch(() => {})
+
+function AppShell() {
+  const { theme, isDark } = useTheme()
   const { isReady, isOnboardingComplete } = useOnboardingCheck()
 
-  // 안드로이드 채널 설정
+  const [fontsLoaded, fontError] = useFonts({
+    'Pretendard-Regular': PretendardRegular,
+    'Pretendard-Medium': PretendardMedium,
+    'Pretendard-SemiBold': PretendardSemiBold,
+    'Pretendard-Bold': PretendardBold,
+    'Pretendard-ExtraBold': PretendardExtraBold,
+  })
+
+  const appReady = isReady && (fontsLoaded || Boolean(fontError))
+
   useAndroidChannel()
 
-  // 푸시 알림 탭으로 링크 열 때(콜드 스타트·백그라운드) 전면 광고 규칙
-  useNotificationResponseLinkAd(Boolean(isReady && isOnboardingComplete))
-
-  // 로딩 체크
-  if (!isReady) {
-    // 로딩 중이거나, 온보딩이 완료되지 않았거나, 스토어 로딩이 끝나지 않음
-    return (
-      <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#FFFFFF' }} />
-    )
-  }
+  useEffect(() => {
+    if (appReady) {
+      SplashScreen.hideAsync().catch(() => {})
+    }
+  }, [appReady])
 
   return (
-    <ErrorBoundary>
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <QueryClientProvider client={queryClient}>
+    <AdProvider enabled={Boolean(appReady && isOnboardingComplete)}>
+      <InAppBrowserProvider>
+        <NotificationDeepLinkBridge
+          enabled={Boolean(appReady && isOnboardingComplete)}
+        />
+        <GestureHandlerRootView
+          style={{ flex: 1, backgroundColor: theme.background.canvas }}
+        >
+          <StatusBar style={isDark ? 'light' : 'dark'} />
           <BottomSheetModalProvider>
             <RefetchOnReconnectBridge />
             <Drawer
@@ -45,6 +72,10 @@ export default function RootLayout() {
               screenOptions={{
                 headerShown: false,
                 swipeEnabled: false,
+                drawerStyle: {
+                  backgroundColor: theme.background.layer1,
+                  width: '82%',
+                },
               }}
             >
               <Drawer.Screen
@@ -54,8 +85,29 @@ export default function RootLayout() {
             </Drawer>
             <Toast config={toastConfig} />
           </BottomSheetModalProvider>
-        </QueryClientProvider>
-      </GestureHandlerRootView>
+        </GestureHandlerRootView>
+      </InAppBrowserProvider>
+    </AdProvider>
+  )
+}
+
+function NotificationDeepLinkBridge({ enabled }: { enabled: boolean }) {
+  useNotificationResponseLinkAd(enabled)
+  return null
+}
+
+export default function RootLayout() {
+  return (
+    <ErrorBoundary>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <NetworkProvider>
+            <QueryClientProvider client={queryClient}>
+              <AppShell />
+            </QueryClientProvider>
+          </NetworkProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
     </ErrorBoundary>
   )
 }

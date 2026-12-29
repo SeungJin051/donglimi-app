@@ -1,18 +1,34 @@
-import { Text } from 'react-native'
-import { Platform, View } from 'react-native'
+import React from 'react'
+
+import { View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { AppText } from '@/components/ui/primitives'
+import { tabHeaderLayout, useTheme } from '@/theme'
+
 export function SettingHeader() {
-  const { top } = useSafeAreaInsets()
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
 
   return (
     <View
-      className="flex-row items-center justify-between bg-white px-4 pb-2"
       style={{
-        paddingTop: Platform.OS === 'android' ? top + 10 : top,
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
+        paddingBottom: 8,
+        paddingHorizontal: tabHeaderLayout.paddingHorizontal,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
       }}
     >
-      <Text className="text-2xl font-semibold">설정</Text>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        <AppText variant="head20" color={theme.text.strong}>
+          설정
+        </AppText>
+      </View>
     </View>
   )
 }

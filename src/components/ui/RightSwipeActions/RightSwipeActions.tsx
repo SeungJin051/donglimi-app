@@ -1,34 +1,46 @@
-import { Ionicons } from '@expo/vector-icons'
-import { Text, TouchableOpacity } from 'react-native'
+import React from 'react'
 
-// 우측 스와이프 시 표시될 액션 컴포넌트 (스크랩/삭제)
-export default function RightSwipeActions({
-  onPress,
-  isScraped,
-  isDeleteOnly = false,
-}: {
-  onPress: () => void
+import { Ionicons } from '@expo/vector-icons'
+import { TouchableOpacity, View } from 'react-native'
+
+import { AppText } from '@/components/ui/primitives'
+import { pressOpacity, radius, useTheme } from '@/theme'
+
+interface RightSwipeActionsProps {
   isScraped: boolean
-  isDeleteOnly?: boolean
-}) {
-  const isDeleteAction = isDeleteOnly || isScraped
+  onAddScrap: () => void
+  onRemoveScrap: () => void
+}
+
+export default function RightSwipeActions({
+  isScraped,
+  onAddScrap,
+  onRemoveScrap,
+}: RightSwipeActionsProps) {
+  const { theme } = useTheme()
+
+  const bgColor = isScraped ? theme.status.urgent.text : theme.brand.cta
 
   return (
-    <TouchableOpacity
-      onPress={onPress}
-      className={`mr-4 min-h-[105px] w-20 items-center justify-center rounded-r-lg ${
-        isDeleteAction ? 'bg-red-500' : 'bg-blue-500'
-      }`}
-      activeOpacity={0.7}
-    >
-      <Ionicons
-        name={isDeleteAction ? 'trash-outline' : 'bookmark'}
-        size={24}
-        color="white"
-      />
-      <Text className="mt-1 text-sm font-semibold text-white">
-        {isDeleteAction ? '삭제' : '스크랩'}
-      </Text>
-    </TouchableOpacity>
+    <View className="mb-3 ml-2 justify-center">
+      <TouchableOpacity
+        activeOpacity={pressOpacity.button}
+        onPress={isScraped ? onRemoveScrap : onAddScrap}
+        className="w-20 flex-1 items-center justify-center gap-1"
+        style={{
+          backgroundColor: bgColor,
+          borderRadius: radius.md,
+        }}
+      >
+        <Ionicons
+          name={isScraped ? 'trash-outline' : 'bookmark'}
+          size={20}
+          color={theme.brand.onBrand}
+        />
+        <AppText variant="caption12SemiBold" color={theme.brand.onBrand}>
+          {isScraped ? '삭제' : '스크랩'}
+        </AppText>
+      </TouchableOpacity>
+    </View>
   )
 }

@@ -5,6 +5,16 @@ import * as Device from 'expo-device'
 import * as Notifications from 'expo-notifications'
 import { Alert, Linking, Platform } from 'react-native'
 
+// 포그라운드 수신 시에도 배너·사운드가 정상 표시되도록 전역 핸들러 등록
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+})
+
 export function usePushNotifications() {
   const requestPushPermission = useCallback(async () => {
     try {
@@ -33,9 +43,7 @@ export function usePushNotifications() {
             {
               text: '설정 열기',
               onPress: () => {
-                try {
-                  Linking.openSettings()
-                } catch {}
+                Linking.openSettings().catch(() => {})
               },
             },
           ]
@@ -52,8 +60,7 @@ export function usePushNotifications() {
       }
 
       return true
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    } catch (e) {
+    } catch {
       Alert.alert('오류', '푸시 권한 요청 중 문제가 발생했어요.')
       return false
     }
@@ -78,7 +85,7 @@ export function usePushNotifications() {
         : await Notifications.getExpoPushTokenAsync()
 
       return tokenResponse?.data ?? null
-    } catch (e) {
+    } catch {
       return null
     }
   }, [])

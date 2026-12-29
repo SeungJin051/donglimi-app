@@ -1,95 +1,153 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 
-import Feather from '@expo/vector-icons/Feather'
-import { BottomSheetModal, BottomSheetView } from '@gorhom/bottom-sheet'
-import { View, Text, TouchableOpacity } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { BottomSheetModal } from '@gorhom/bottom-sheet'
+import { TextInput, TouchableOpacity, View } from 'react-native'
 
 import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
-import { useBottomSheetBackdrop } from '@/components/ui/BottomSheetBackdropComponent/BottomSheetBackdropComponent'
-import ScrapFilterBottomSheet from '@/components/ui/ScrapFilterBottomSheet/ScrapFilterBottomSheet'
+import { ScrapList } from '@/components/scrap/ScrapList/ScrapList'
+import { BottomSheetBackdropComponent } from '@/components/ui/BottomSheetBackdropComponent/BottomSheetBackdropComponent'
+import { AppText, Chip } from '@/components/ui/primitives'
+import { ScrapFilterBottomSheet } from '@/components/ui/ScrapFilterBottomSheet/ScrapFilterBottomSheet'
 import { useFilteredAndSortedScraps } from '@/hooks/useFilteredAndSortedScraps'
 import { useScrapStore } from '@/store/scrapStore'
+import { fontFamily, pressOpacity, radius, useTheme } from '@/theme'
 
-import { ScrapList } from '../ScrapList/ScrapList'
+export function ScrapContent() {
+  const { theme } = useTheme()
+  const scraps = useScrapStore((s) => s.scraps)
+  const sortPreference = useScrapStore((s) => s.sortPreference)
+  const setSortPreference = useScrapStore((s) => s.setSortPreference)
 
-export const ScrapContent = () => {
-  // 스크랩 스토어 호출
-  const { scraps, sortPreference, setSortPreference } = useScrapStore()
+  const [selectedDepartment, setSelectedDepartment] = useState<string | null>(
+    null
+  )
+  const [searchQuery, setSearchQuery] = useState('')
 
-  // 키워드 필터 (세션 상태)
-  const [selectedKeywords, setSelectedKeywords] = useState<Set<string>>(
-    new Set()
+  const filterSheetRef = useRef<BottomSheetModal>(null)
+  const snapPoints = useMemo(() => ['65%'], [])
+
+  const departments = useMemo(() => {
+    const set = new Set<string>()
+    scraps.forEach((s) => {
+      if (s.notice.department) set.add(s.notice.department)
+    })
+    return Array.from(set).sort()
+  }, [scraps])
+
+  const filteredScraps = useFilteredAndSortedScraps(
+    scraps,
+    selectedDepartment,
+    sortPreference,
+    searchQuery
   )
 
-  // 스크랩 필터 바텀 시트 참조
-  const scrapFilterBottomSheetRef = useRef<BottomSheetModal>(null)
+  const hasActiveFilter = Boolean(selectedDepartment || searchQuery.trim())
 
-  //  바텀 시트가 펼쳐질 높이(snap points) 설정
-  const snapPoints = useMemo(() => ['70%'], [])
-
-  // 필터링 및 정렬된 스크랩 목록
-  const filteredAndSortedScraps = useFilteredAndSortedScraps({
-    scraps,
-    sortBy: sortPreference,
-    selectedKeywords,
-  })
-
-  // 백드랍 렌더
-  const renderBackdrop = useBottomSheetBackdrop()
-
-  // 스크랩 필터 바텀 시트 열기
-  const handleScrapFilterOpenPress = useCallback(() => {
-    scrapFilterBottomSheetRef.current?.present()
-  }, [])
-
-  // 필터 적용 및 바텀시트 닫기
-  const handleApplyFilter = useCallback(() => {
-    scrapFilterBottomSheetRef.current?.dismiss()
+  const handleResetFilter = useCallback(() => {
+    setSelectedDepartment(null)
+    setSearchQuery('')
   }, [])
 
   return (
-    <View className="flex-1">
-      {/* 정렬/필터 */}
-      <View className="flex-row items-center justify-between border-b border-t border-gray-200 bg-white px-4 py-2">
-        <TouchableOpacity
-          className="flex-row items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2"
-          onPress={handleScrapFilterOpenPress}
-        >
-          <Feather name="filter" size={14} color="black" />
-          <Text className="text-sm font-medium">정렬/필터</Text>
-        </TouchableOpacity>
-        <Text className="text-sm text-gray-500">
-          {filteredAndSortedScraps.length}개
-        </Text>
-      </View>
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
+      {/* 상단 배너 */}
+      {scraps.length > 0 && <CenterAdCard variant="compact" />}
 
-      <View>
-        <CenterAdCard />
-      </View>
+      {/* 스크랩 검색 + 정렬/필터 바 */}
+      {scraps.length > 0 && (
+        <View className="px-4 pb-2.5 pt-3">
+          <View
+            className="flex-row items-center px-3.5"
+            style={{
+              height: 42,
+              borderRadius: radius.sm,
+              backgroundColor: theme.background.layer1,
+              borderWidth: 1,
+              borderColor: theme.line.normal,
+            }}
+          >
+            <Ionicons name="search" size={17} color={theme.text.alternative} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="스크랩한 공지 제목·학과 검색"
+              placeholderTextColor={theme.text.alternative}
+              style={{
+                flex: 1,
+                marginLeft: 8,
+                color: theme.text.strong,
+                fontFamily: fontFamily.regular,
+                fontSize: 14,
+              }}
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                activeOpacity={pressOpacity.icon}
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={18}
+                  color={theme.text.alternative}
+                />
+              </TouchableOpacity>
+            )}
+          </View>
 
-      {/* 스크랩 목록 */}
-      <View className="flex-1">
-        <ScrapList scraps={filteredAndSortedScraps} />
-      </View>
+          <View className="mt-2.5 flex-row items-center justify-between">
+            <View className="flex-row items-center gap-1.5">
+              <Chip
+                label={sortPreference === 'latest' ? '최신순' : '오래된순'}
+                tier="filter"
+                leftIcon="swap-vertical"
+                active={Boolean(selectedDepartment)}
+                onPress={() => filterSheetRef.current?.present()}
+              />
+              {selectedDepartment && (
+                <Chip
+                  label={selectedDepartment}
+                  tier="filter"
+                  active
+                  onRemove={() => setSelectedDepartment(null)}
+                />
+              )}
+            </View>
 
-      {/* 화면에 보일 BottomSheet */}
+            <AppText variant="caption12" color={theme.text.alternative} tabular>
+              {filteredScraps.length}건
+            </AppText>
+          </View>
+        </View>
+      )}
+
+      <ScrapList
+        scraps={filteredScraps}
+        hasActiveFilter={hasActiveFilter}
+        onResetFilter={handleResetFilter}
+      />
+
+      {/* 정렬/필터 바텀시트 (index=0 수정) */}
       <BottomSheetModal
-        ref={scrapFilterBottomSheetRef}
+        ref={filterSheetRef}
+        index={0}
         snapPoints={snapPoints}
-        index={1}
-        enablePanDownToClose={true}
-        enableContentPanningGesture={false}
-        backdropComponent={renderBackdrop}
+        backdropComponent={BottomSheetBackdropComponent}
+        enablePanDownToClose
+        backgroundStyle={{ backgroundColor: theme.background.layer1 }}
+        handleIndicatorStyle={{ backgroundColor: theme.line.strong }}
       >
-        <BottomSheetView style={{ flex: 1 }}>
-          <ScrapFilterBottomSheet
-            sortBy={sortPreference}
-            setSortBy={setSortPreference}
-            selectedKeywords={selectedKeywords}
-            setSelectedKeywords={setSelectedKeywords}
-            onApply={handleApplyFilter}
-          />
-        </BottomSheetView>
+        <ScrapFilterBottomSheet
+          departments={departments}
+          selectedDepartment={selectedDepartment}
+          sortOrder={sortPreference}
+          onSelectDepartment={setSelectedDepartment}
+          onSelectSort={setSortPreference}
+          onClose={() => filterSheetRef.current?.dismiss()}
+        />
       </BottomSheetModal>
     </View>
   )

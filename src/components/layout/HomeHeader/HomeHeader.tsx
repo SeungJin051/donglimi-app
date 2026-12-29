@@ -1,46 +1,102 @@
+import React from 'react'
+
 import { Ionicons } from '@expo/vector-icons'
-import { DrawerActions } from '@react-navigation/native'
-import { useNavigation, useRouter } from 'expo-router'
-import { Platform, TouchableOpacity, View, Image } from 'react-native'
+import { DrawerActions, useNavigation } from '@react-navigation/native'
+import { useRouter } from 'expo-router'
+import { Image, TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { scrollToTop } from '@/utils/scrollRefs'
+import donglimiLogo from '@/assets/images/donglimi-logo.png'
+import { AppText } from '@/components/ui/primitives'
+import { useCategoryFilterStore } from '@/store/categoryFilterStore'
+import { pressOpacity, radius, tabHeaderLayout, useTheme } from '@/theme'
+import { scrollHomeToTop } from '@/utils/scrollRefs'
 
 export function HomeHeader() {
-  const router = useRouter()
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
   const navigation = useNavigation()
-  const { top } = useSafeAreaInsets()
+  const router = useRouter()
+  const selectedCategory = useCategoryFilterStore((s) => s.selectedCategory)
+  const clearCategory = useCategoryFilterStore((s) => s.clearCategory)
 
-  // 사이드바 메뉴 열기
-  const openMenu = () => {
+  const handleOpenDrawer = () => {
     navigation.dispatch(DrawerActions.openDrawer())
   }
 
-  // 검색 페이지로 이동
-  const goToSearch = () => {
-    router.push('/homepage-search')
+  const handleLogoPress = () => {
+    if (selectedCategory) {
+      clearCategory()
+    }
+    scrollHomeToTop()
   }
 
   return (
     <View
-      className="mt-[-10px] flex-row items-center justify-between bg-white px-2"
       style={{
-        paddingTop: (Platform.OS === 'android' ? top + 10 : top) || top,
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
+        paddingBottom: 8,
+        paddingHorizontal: tabHeaderLayout.paddingHorizontal,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
       }}
     >
-      <TouchableOpacity onPress={openMenu} style={{ padding: 8 }}>
-        <Ionicons name="menu" size={28} color="#999999" />
-      </TouchableOpacity>
-      <TouchableOpacity onPress={scrollToTop} style={{ padding: 8 }}>
-        <Image
-          // eslint-disable-next-line @typescript-eslint/no-require-imports
-          source={require('@/assets/images/donglimi-logo.png')}
-          style={{ width: 45, height: 45, resizeMode: 'contain' }}
-        />
-      </TouchableOpacity>
-      <TouchableOpacity onPress={goToSearch} style={{ padding: 8 }}>
-        <Ionicons name="search" size={24} color="#999999" />
-      </TouchableOpacity>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        {/* 좌측: 드로어 + 브랜드 로고/타이틀 */}
+        <View className="flex-1 flex-row items-center gap-2.5">
+          <TouchableOpacity
+            onPress={handleOpenDrawer}
+            activeOpacity={pressOpacity.icon}
+            className="h-9 w-9 items-center justify-center rounded-xl"
+            style={{ backgroundColor: theme.background.layer2 }}
+            accessibilityLabel="학과·카테고리 메뉴 열기"
+          >
+            <Ionicons name="menu" size={22} color={theme.text.strong} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleLogoPress}
+            activeOpacity={pressOpacity.row}
+            className="flex-1 flex-row items-center gap-2"
+          >
+            <View
+              className="h-8 w-8 items-center justify-center overflow-hidden"
+              style={{
+                borderRadius: radius.xs,
+                backgroundColor: theme.brand.weak,
+              }}
+            >
+              <Image
+                source={donglimiLogo}
+                style={{ width: 26, height: 26 }}
+                resizeMode="contain"
+              />
+            </View>
+            <AppText
+              variant="head18"
+              color={theme.text.strong}
+              numberOfLines={1}
+            >
+              {selectedCategory ?? '동리미'}
+            </AppText>
+          </TouchableOpacity>
+        </View>
+
+        {/* 우측: 검색 버튼 */}
+        <TouchableOpacity
+          onPress={() => router.push('/homepage-search')}
+          activeOpacity={pressOpacity.icon}
+          className="h-9 w-9 items-center justify-center rounded-xl"
+          style={{ backgroundColor: theme.background.layer2 }}
+          accessibilityLabel="공지 검색"
+        >
+          <Ionicons name="search" size={20} color={theme.text.strong} />
+        </TouchableOpacity>
+      </View>
     </View>
   )
 }

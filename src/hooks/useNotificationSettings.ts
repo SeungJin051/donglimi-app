@@ -1,6 +1,6 @@
-import { useMemo, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { doc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore'
+import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore'
 
 import { requireDb } from '@/config/firebaseConfig'
 import {
@@ -9,174 +9,189 @@ import {
 } from '@/constants/keyword'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
 import { useNotificationStore } from '@/store/notificationStore'
+import { devWarn } from '@/utils/security'
 
 /**
- * 알림 설정 관련 비즈니스 로직을 관리하는 커스텀 훅
+ * 알림 설정 비즈니스 로직 훅
+ * - 화면 진입만으로는 불필요한 Firestore 쓰기/삭제를 발생시키지 않음(비용 최적화)
+ * - 알림 ON 토글로 권한을 새로 허용한 직후에도 토큰을 즉시 갱신하여 저장(기존 버그 수정)
  */
 export function useNotificationSettings() {
   const { getPushToken, handleToggleNotification } = usePushNotifications()
 
-  const {
-    selectedKeywords: selectedKeywordsArray,
-    selectedDepartment,
-    notificationEnabled,
-    toggleKeyword,
-    setSelectedKeywords: setSelectedKeywordsArray,
-    setSelectedDepartment,
-    setNotificationEnabled,
-  } = useNotificationStore()
+  const selectedKeywordsArray = useNotificationStore((s) => s.selectedKeywords)
+  const selectedDepartment = useNotificationStore((s) => s.selectedDepartment)
+  const notificationEnabled = useNotificationStore((s) => s.notificationEnabled)
+  const toggleKeyword = useNotificationStore((s) => s.toggleKeyword)
+  const setSelectedKeywordsArray = useNotificationStore(
+    (s) => s.setSelectedKeywords
+  )
+  const setSelectedDepartment = useNotificationStore(
+    (s) => s.setSelectedDepartment
+  )
+  const setNotificationEnabled = useNotificationStore(
+    (s) => s.setNotificationEnabled
+  )
 
-  // 현재 기기의 Expo Push Token (Firestore 문서 ID로 사용)
   const [pushToken, setPushToken] = useState<string | null>(null)
+  const hasUserMutatedRef = useRef(false)
 
-  // 마운트 시 한 번 토큰 조회 (시뮬레이터 등에서는 null 가능)
   useEffect(() => {
-    const fetchToken = async () => {
-      const token = await getPushToken()
-      setPushToken(token)
+    let mounted = true
+    getPushToken().then((token) => {
+      if (mounted) setPushToken(token)
+    })
+    return () => {
+      mounted = false
     }
-    fetchToken()
   }, [getPushToken])
 
-  // string[] 형태를 SelectedKeywords 객체로 변환
   const selectedKeywords: SelectedKeywords = useMemo(() => {
     return selectedKeywordsArray.reduce((acc, key) => {
-      acc[key as keyof typeof NOTIFICATION_KEYWORDS] = true
+      if (key in NOTIFICATION_KEYWORDS) {
+        acc[key as keyof typeof NOTIFICATION_KEYWORDS] = true
+      }
       return acc
     }, {} as SelectedKeywords)
   }, [selectedKeywordsArray])
 
-  // 선택된 학과를 배열로 변환 (기존 인터페이스 호환)
   const selectedDepartments = useMemo(() => {
     return selectedDepartment ? [selectedDepartment] : []
   }, [selectedDepartment])
 
-  // Firestore 저장 함수 (알림 OFF 시 삭제, ON 시 upsert)
-  const saveSettingsToFirestore = useCallback(async () => {
-    if (!pushToken) return // 토큰 없으면 무시 (웹/시뮬레이터/권한 미허용 등)
-    const firestoreDb = requireDb()
-    const docRef = doc(firestoreDb, 'device_tokens', pushToken)
+  const saveSettingsToFirestore = useCallback(
+    async (explicitToken?: string | null) => {
+      const tokenToUse = explicitToken ?? pushToken ?? (await getPushToken())
+      if (!tokenToUse) return
 
-    if (!notificationEnabled) {
-      try {
-        await deleteDoc(docRef)
-      } catch {
-        // ignore: 개발용
+      if (tokenToUse !== pushToken) {
+        setPushToken(tokenToUse)
       }
-      return
-    }
 
-    // selectedKeywordsArray의 key를 title로 변환
-    const keywordTopics = selectedKeywordsArray.map(
-      (key) =>
-        NOTIFICATION_KEYWORDS[key as keyof typeof NOTIFICATION_KEYWORDS].title
-    )
-    const departmentTopics = selectedDepartments
-    const merged = Array.from(new Set([...departmentTopics, ...keywordTopics]))
+      const firestoreDb = requireDb()
+      const docRef = doc(firestoreDb, 'device_tokens', tokenToUse)
 
-    try {
-      await setDoc(
-        docRef,
-        {
-          token: pushToken,
-          subscribed_topics: merged,
-          user_department: selectedDepartment || null,
-          notification_enabled: true,
-          updated_at: serverTimestamp(),
-          created_at: serverTimestamp(),
-        },
-        { merge: true }
+      if (!notificationEnabled) {
+        try {
+          await deleteDoc(docRef)
+        } catch (err) {
+          devWarn('[useNotificationSettings] deleteDoc failed:', err)
+        }
+        return
+      }
+
+      const keywordTopics = selectedKeywordsArray
+        .filter((key): key is keyof typeof NOTIFICATION_KEYWORDS =>
+          Object.prototype.hasOwnProperty.call(NOTIFICATION_KEYWORDS, key)
+        )
+        .map((key) => NOTIFICATION_KEYWORDS[key].title)
+
+      const merged = Array.from(
+        new Set([...selectedDepartments, ...keywordTopics])
       )
-    } catch {
-      // ignore
-    }
-  }, [
-    pushToken,
-    notificationEnabled,
-    selectedKeywordsArray,
-    selectedDepartments,
-    selectedDepartment,
-  ])
 
-  // 변경 자동 저장 (debounce)
+      try {
+        await setDoc(
+          docRef,
+          {
+            token: tokenToUse,
+            subscribed_topics: merged,
+            user_department: selectedDepartment || null,
+            notification_enabled: true,
+            updated_at: serverTimestamp(),
+          },
+          { merge: true }
+        )
+      } catch (err) {
+        devWarn('[useNotificationSettings] setDoc failed:', err)
+      }
+    },
+    [
+      pushToken,
+      getPushToken,
+      notificationEnabled,
+      selectedKeywordsArray,
+      selectedDepartments,
+      selectedDepartment,
+    ]
+  )
+
+  // 사용자가 실제로 설정을 변경한 경우에만 600ms 디바운스로 Firestore 동기화
   useEffect(() => {
-    if (pushToken === null) return
+    if (!hasUserMutatedRef.current) return
     const timer = setTimeout(() => {
       void saveSettingsToFirestore()
-    }, 800)
+    }, 600)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    pushToken,
     notificationEnabled,
     selectedKeywordsArray,
-    selectedDepartments,
+    selectedDepartment,
+    saveSettingsToFirestore,
   ])
 
-  // 키워드 업데이트 핸들러 (KeywordBottomSheet에서 호출)
   const handleKeywordUpdate = useCallback(
     (newSelectedKeywords: SelectedKeywords) => {
-      // SelectedKeywords 객체에서 선택된 키워드들만 추출하여 배열로 변환
+      hasUserMutatedRef.current = true
       const keywordsArray = Object.keys(newSelectedKeywords).filter(
         (key) => newSelectedKeywords[key as keyof typeof NOTIFICATION_KEYWORDS]
       )
-      // 전역 상태 업데이트
       setSelectedKeywordsArray(keywordsArray)
     },
     [setSelectedKeywordsArray]
   )
 
-  // 학과 업데이트 핸들러 (DepatmentBottomSheet에서 호출)
   const handleDepartmentUpdate = useCallback(
     (newSelectedDepartments: string[]) => {
-      // 첫 번째 학과만 저장 (단일 선택)
+      hasUserMutatedRef.current = true
       setSelectedDepartment(newSelectedDepartments[0] || null)
     },
     [setSelectedDepartment]
   )
 
-  // 키워드 제거 핸들러
   const handleKeywordRemove = useCallback(
     (keywordKey: string) => {
+      hasUserMutatedRef.current = true
       toggleKeyword(keywordKey)
     },
     [toggleKeyword]
   )
 
-  // 학과 제거 핸들러
   const handleDepartmentRemove = useCallback(
     (departmentName: string) => {
-      // 제거할 학과가 현재 선택된 학과와 일치하면 null로 설정
       if (selectedDepartment === departmentName) {
+        hasUserMutatedRef.current = true
         setSelectedDepartment(null)
       }
     },
     [selectedDepartment, setSelectedDepartment]
   )
 
-  // 알림 토글 핸들러 (푸시 권한 요청 포함)
   const handleNotificationToggle = useCallback(
-    (value: boolean) => {
-      handleToggleNotification(value, setNotificationEnabled)
+    async (value: boolean) => {
+      hasUserMutatedRef.current = true
+      await handleToggleNotification(value, setNotificationEnabled)
+      if (value) {
+        const freshToken = await getPushToken()
+        if (freshToken) {
+          setPushToken(freshToken)
+        }
+      }
     },
-    [handleToggleNotification, setNotificationEnabled]
+    [handleToggleNotification, setNotificationEnabled, getPushToken]
   )
 
   return {
-    // 상태
     selectedKeywords,
     selectedKeywordsArray,
     selectedDepartment,
     selectedDepartments,
     notificationEnabled,
-
-    // 액션
     handleNotificationToggle,
     handleKeywordUpdate,
     handleDepartmentUpdate,
     handleKeywordRemove,
     handleDepartmentRemove,
-    // 내부에서 토큰을 관리하지만, 필요 시 외부 사용을 위해 노출
     pushToken,
     saveSettingsToFirestore,
   }

@@ -1,49 +1,65 @@
-import { ReactNode } from 'react'
+import React from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import { Linking, Text, TouchableOpacity, View } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
+import { View } from 'react-native'
 
-type Props = {
-  onRetry: () => void
+import { AppText, Button } from '@/components/ui/primitives'
+import { useTheme } from '@/theme'
+
+type OfflineFullScreenProps = {
   title?: string
   description?: string
-  footer?: ReactNode
+  onRetry?: () => void
+  retrying?: boolean
 }
 
 export function OfflineFullScreen({
+  title = '오프라인 상태예요',
+  description = '인터넷에 연결되면 바로 사용할 수 있어요.\n연결 상태를 확인한 뒤 다시 시도해 주세요.',
   onRetry,
-  title = '인터넷 연결이 필요해요',
-  description = '연결 확인 후 다시 시도해 주세요.',
-  footer,
-}: Props) {
+  retrying = false,
+}: OfflineFullScreenProps) {
+  const { theme } = useTheme()
+
   return (
-    <SafeAreaView className="flex-1 bg-white">
-      <View className="flex-1 items-center justify-center px-8">
-        <Ionicons name="cloud-offline" size={64} color="#9CA3AF" />
-        <Text className="mt-6 text-2xl font-bold text-gray-900">{title}</Text>
-        <Text className="mt-2 text-center text-base text-gray-600">
-          {description}
-        </Text>
-
-        <TouchableOpacity
-          className="mt-8 rounded-lg bg-blue-600 px-6 py-3"
-          onPress={onRetry}
-          activeOpacity={0.8}
-        >
-          <Text className="text-base font-semibold text-white">재시도</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          className="mt-3"
-          onPress={() => Linking.openSettings()}
-          activeOpacity={0.7}
-        >
-          <Text className="text-sm text-blue-600">설정 열기</Text>
-        </TouchableOpacity>
-
-        {footer ? <View className="mt-6">{footer}</View> : null}
+    <View
+      className="flex-1 items-center justify-center px-8"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
+      <View
+        className="mb-5 h-20 w-20 items-center justify-center rounded-full"
+        style={{ backgroundColor: theme.background.layer3 }}
+      >
+        <Ionicons
+          name="cloud-offline-outline"
+          size={36}
+          color={theme.text.alternative}
+        />
       </View>
-    </SafeAreaView>
+      <AppText
+        variant="head20"
+        color={theme.text.strong}
+        className="text-center"
+      >
+        {title}
+      </AppText>
+      <AppText
+        variant="body14"
+        color={theme.text.alternative}
+        className="mt-2.5 text-center"
+      >
+        {description}
+      </AppText>
+      {onRetry && (
+        <View className="mt-7 w-full max-w-[220px]">
+          <Button
+            title="다시 시도"
+            onPress={onRetry}
+            loading={retrying}
+            leftIcon="refresh"
+          />
+        </View>
+      )}
+    </View>
   )
 }

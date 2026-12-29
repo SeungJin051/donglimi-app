@@ -1,36 +1,52 @@
 import React from 'react'
 
-import MaterialIcons from '@expo/vector-icons/MaterialIcons'
+import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Platform, Text, TouchableOpacity, View } from 'react-native'
+import { TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { AppText } from '@/components/ui/primitives'
+import { pressOpacity, tabHeaderLayout, useTheme } from '@/theme'
+
 export function NotificationHeader() {
-  const { top } = useSafeAreaInsets()
-
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
   const router = useRouter()
-
-  // 설정 버튼 클릭 시 알림 설정 페이지로 이동
-  const handleNotificationSettingPress = () => {
-    router.push('/notification-setting')
-  }
 
   return (
     <View
-      className="flex-row items-center justify-between bg-white px-4 pb-2"
       style={{
-        paddingTop: Platform.OS === 'android' ? top + 10 : top,
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
+        paddingBottom: 8,
+        paddingHorizontal: tabHeaderLayout.paddingHorizontal,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
       }}
     >
-      <View className="flex-1 flex-row items-center justify-between">
-        <View>
-          <Text className="text-2xl font-semibold">알림</Text>
-        </View>
-        <View className="flex-row items-center gap-9">
-          <TouchableOpacity onPress={handleNotificationSettingPress}>
-            <MaterialIcons name="notifications-none" size={24} color="black" />
-          </TouchableOpacity>
-        </View>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        <AppText variant="head20" color={theme.text.strong}>
+          알림함
+        </AppText>
+        <TouchableOpacity
+          onPress={() => router.push('/notification-setting')}
+          activeOpacity={pressOpacity.icon}
+          className="flex-row items-center gap-1 rounded-xl px-3 py-1.5"
+          style={{ backgroundColor: theme.background.layer2 }}
+          accessibilityLabel="알림 구독 설정"
+        >
+          <Ionicons
+            name="options-outline"
+            size={17}
+            color={theme.text.strong}
+          />
+          <AppText variant="body13SemiBold" color={theme.text.strong}>
+            구독 설정
+          </AppText>
+        </TouchableOpacity>
       </View>
     </View>
   )

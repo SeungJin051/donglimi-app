@@ -1,38 +1,87 @@
-/**
- * 주어진 날짜 문자열로부터 D-Day를 계산하는 유틸리티 함수
- * @param dateString - "MM/DD" 또는 "MM/DD~MM/DD" 형식의 날짜 문자열
- * @returns D-Day 문자열과 스타일 정보를 포함한 객체
- */
-export function calculateDDay(dateString: string): {
-  text: string
-  textColor: string
-  bgColor: string
-} {
-  // '오늘' 날짜를 가져옵니다.
-  const today = new Date()
+export type DDayTone = 'urgent' | 'caution' | 'info' | 'eligible' | 'neutral'
 
+export interface DDayResult {
+  text: string
+  diffDays: number | null
+  tone: DDayTone
+  targetDate: Date | null
+  month: number | null
+  isUpcoming: boolean
+}
+
+/**
+ * 학사일정 날짜 문자열("MM/DD", "MM.DD", "MM/DD~MM/DD", "YYYY.MM.DD" 등)로부터
+ * 연도 경계(12월 → 1월/2월)를 안전하게 반영해 D-Day와 시맨틱 톤을 계산합니다.
+ */
+export function calculateDDay(
+  dateString: string,
+  academicYear?: string
+): DDayResult {
+  const today = new Date()
   today.setHours(0, 0, 0, 0)
 
-  // 날짜에 범위가 있는 경우 첫 날짜 사용
-  const [startDate] = dateString.split('~')
-  const [month, day] = startDate.trim().split('/').map(Number)
+  const [startRaw] = dateString.split('~')
+  const normalized = startRaw.trim().replace(/\./g, '/').replace(/-/g, '/')
+  const parts = normalized.split('/').filter(Boolean).map(Number)
 
-  if (isNaN(month) || isNaN(day)) {
+  let year = today.getFullYear()
+  let month: number
+  let day: number
+
+  if (parts.length >= 3 && parts[0] >= 2000) {
+    year = parts[0]
+    month = parts[1]
+    day = parts[2]
+  } else if (parts.length >= 2) {
+    month = parts[0]
+    day = parts[1]
+    const parsedAcademicYear = academicYear ? Number(academicYear) : NaN
+    if (Number.isFinite(parsedAcademicYear) && parsedAcademicYear >= 2000) {
+      // 한국 대학 학사일정: 1~2월은 학년도 다음 해에 속하는 경우가 많음
+      year = month <= 2 ? parsedAcademicYear + 1 : parsedAcademicYear
+    } else {
+      // 연말(10~12월)에 1~2월 일정을 볼 때 내년으로 보정
+      if (today.getMonth() >= 9 && month <= 2) {
+        year = today.getFullYear() + 1
+      } else if (today.getMonth() <= 1 && month >= 10) {
+        year = today.getFullYear() - 1
+      }
+    }
+  } else {
     return {
       text: '-',
-      textColor: 'text-gray-500',
-      bgColor: 'bg-gray-100',
+      diffDays: null,
+      tone: 'neutral',
+      targetDate: null,
+      month: null,
+      isUpcoming: false,
     }
   }
 
-  // '목표' 날짜를 생성합니다. (오늘 연도 기준, 0시 0분)
-  const targetDate = new Date(today.getFullYear(), month - 1, day)
+  if (
+    Number.isNaN(month) ||
+    Number.isNaN(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return {
+      text: '-',
+      diffDays: null,
+      tone: 'neutral',
+      targetDate: null,
+      month: null,
+      isUpcoming: false,
+    }
+  }
 
-  // 날짜 차이(ms)를 계산한 뒤 '일' 단위로 변환합니다.
+  const targetDate = new Date(year, month - 1, day)
+  targetDate.setHours(0, 0, 0, 0)
+
   const diffTime = targetDate.getTime() - today.getTime()
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24))
 
-  // D-Day 텍스트 생성
   const text =
     diffDays === 0
       ? 'D-Day'
@@ -40,23 +89,23 @@ export function calculateDDay(dateString: string): {
         ? `D-${diffDays}`
         : `D+${Math.abs(diffDays)}`
 
-  // 색상 설정을
-  let textColor = 'text-gray-500'
-  let bgColor = 'bg-gray-100'
-
+  let tone: DDayTone = 'neutral'
   if (diffDays < 0) {
-    textColor = 'text-gray-500'
-    bgColor = 'bg-gray-100'
-  } else if (diffDays === 0) {
-    textColor = 'text-white'
-    bgColor = 'bg-red-500'
+    tone = 'neutral'
+  } else if (diffDays <= 3) {
+    tone = 'urgent'
   } else if (diffDays <= 7) {
-    textColor = 'text-blue-600'
-    bgColor = 'bg-blue-100'
+    tone = 'caution'
   } else {
-    textColor = 'text-green-600'
-    bgColor = 'bg-green-100'
+    tone = 'info'
   }
 
-  return { text, textColor, bgColor }
+  return {
+    text,
+    diffDays,
+    tone,
+    targetDate,
+    month,
+    isUpcoming: diffDays >= 0,
+  }
 }

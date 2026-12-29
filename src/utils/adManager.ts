@@ -1,81 +1,53 @@
-export interface CanShowAdParams {
-  viewedCount: number // 링크 열람 횟수
-  todayCount: number // 오늘 광고 노출 횟수
-}
+/**
+ * 동리미 v2.0 광고 노출 규칙
+ * - 스크랩·탭 전환 전면 광고 제거 (UX 방해 최소화)
+ * - 원문 복귀·피드 탐색 전면 광고에 75초 쿨다운 + 일 최대 8회 적용
+ * - 앱 오픈 광고(App Open Ad)에 45분 쿨다운 적용
+ */
 
-export interface CanShowTabSwitchAdParams {
-  tabSwitchCount: number // 탭 전환 횟수
-  todayCount: number // 오늘 광고 노출 횟수
-}
+export const MAX_DAILY_INTERSTITIAL_ADS = 8
+export const INTERSTITIAL_COOLDOWN_MS = 75 * 1000 // 75초
+export const APP_OPEN_COOLDOWN_MS = 45 * 60 * 1000 // 45분
 
-export interface CanShowScrapAdParams {
-  scrapActionCount: number // 스크랩 액션 횟수
-  todayCount: number // 오늘 광고 노출 횟수
-}
-
-export interface CanShowHomeFeedLoadMoreAdParams {
-  loadMoreCount: number // fetchNextPage 성공 누적 횟수
+export interface InterstitialCheckParams {
+  count: number
   todayCount: number
+  lastInterstitialAt: number
+  now?: number
 }
 
-/**
- * 광고를 표시할 수 있는지 판단 (공지/알림 등 링크 열람 후)
- * 조건:
- * - 링크 2의 배수일 때만 노출 (2, 4, 6, ...)
- * - 하루 최대 10회
- * - 링크 2개 이상 열람 필요
- */
-export const canShowAd = ({
-  viewedCount,
+export function canShowLinkReturnInterstitial({
+  count,
   todayCount,
-}: CanShowAdParams): boolean => {
-  if (todayCount >= 10) return false
-  if (viewedCount < 2) return false
-  if (viewedCount % 2 === 0) return true
-  return false
+  lastInterstitialAt,
+  now = Date.now(),
+}: InterstitialCheckParams): boolean {
+  if (todayCount >= MAX_DAILY_INTERSTITIAL_ADS) return false
+  if (now - lastInterstitialAt < INTERSTITIAL_COOLDOWN_MS) return false
+  if (count < 2) return false
+  return count % 3 === 0 || count === 2
 }
 
-/**
- * 탭 전환 시 광고 표시 판단
- * 조건:
- * - 4회 전환마다 1번 (4, 8, 12, ...)
- * - 하루 최대 10회
- */
-export const canShowTabSwitchAd = ({
-  tabSwitchCount,
+export function canShowFeedLoadMoreInterstitial({
+  count,
   todayCount,
-}: CanShowTabSwitchAdParams): boolean => {
-  if (todayCount >= 10) return false
-  if (tabSwitchCount < 4) return false
-  if (tabSwitchCount % 4 === 0) return true
-  return false
+  lastInterstitialAt,
+  now = Date.now(),
+}: InterstitialCheckParams): boolean {
+  if (todayCount >= MAX_DAILY_INTERSTITIAL_ADS) return false
+  if (now - lastInterstitialAt < INTERSTITIAL_COOLDOWN_MS) return false
+  if (count < 4) return false
+  return count % 4 === 0
 }
 
-/**
- * 홈 무한스크롤(다음 페이지 로드 성공) 시 전면 광고
- * 조건: 3, 6, 9…번째 추가 로드마다
- */
-export const canShowHomeFeedLoadMoreAd = ({
-  loadMoreCount,
-  todayCount,
-}: CanShowHomeFeedLoadMoreAdParams): boolean => {
-  if (todayCount >= 10) return false
-  if (loadMoreCount < 3) return false
-  return loadMoreCount % 3 === 0
-}
-
-/**
- * 스크랩 액션 후 광고 표시 판단
- * 조건:
- * - 2회 액션마다 1번 (2, 4, 6, ...)
- * - 하루 최대 10회
- */
-export const canShowScrapAd = ({
-  scrapActionCount,
-  todayCount,
-}: CanShowScrapAdParams): boolean => {
-  if (todayCount >= 10) return false
-  if (scrapActionCount < 2) return false
-  if (scrapActionCount % 2 === 0) return true
-  return false
+export function canShowAppOpenAd(params: {
+  lastAppOpenAt: number
+  lastInterstitialAt: number
+  now?: number
+}): boolean {
+  const now = params.now ?? Date.now()
+  if (now - params.lastAppOpenAt < APP_OPEN_COOLDOWN_MS) return false
+  // 직전에 전면 광고를 봤다면 최소 3분간 앱 오픈 광고 생략
+  if (now - params.lastInterstitialAt < 3 * 60 * 1000) return false
+  return true
 }

@@ -1,314 +1,325 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { Ionicons } from '@expo/vector-icons'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { useRouter } from 'expo-router'
 import {
-  Text,
-  View,
-  FlatList,
   ActivityIndicator,
+  FlatList,
   RefreshControl,
+  ScrollView,
+  View,
 } from 'react-native'
-import { SafeAreaView } from 'react-native-safe-area-context'
 
 import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
 import { NoticeContent } from '@/components/notice/NoticeContent/NoticeContent'
-import SwipeGuideHeader from '@/components/ui/SwipeGuideHeader/SwipeGuideHeader'
+import { PopularNoticesSection } from '@/components/notice/PopularNoticesSection/PopularNoticesSection'
+import {
+  AppText,
+  Chip,
+  SkeletonCard,
+  StateView,
+} from '@/components/ui/primitives'
+import { SwipeGuideHeader } from '@/components/ui/SwipeGuideHeader/SwipeGuideHeader'
 import { useFetchNotices } from '@/hooks/useFetchNotices'
 import { useInternetStatus } from '@/hooks/useInternetStatus'
-import { useInterstitialAd } from '@/hooks/useInterstitialAd'
-import { useNetworkGuard } from '@/hooks/useNetworkGuard'
-import { useAdStore } from '@/store/adStore'
-import type { Notice } from '@/types/notice.type'
-import { canShowHomeFeedLoadMoreAd } from '@/utils/adManager'
-import { homeScrollRef } from '@/utils/scrollRefs'
-import { showSuccessToast, showInfoToast } from '@/utils/toastUtils'
+import { useAds } from '@/providers/AdProvider'
+import { useCategoryFilterStore } from '@/store/categoryFilterStore'
+import { useCategoryStore } from '@/store/categoryStore'
+import { useTheme } from '@/theme'
+import { Notice } from '@/types/notice.type'
+import { setHomeScrollRef } from '@/utils/scrollRefs'
+import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
-// FlatList 아이템 타입 정의
-type ListItem = { type: 'notice'; data: Notice } | { type: 'ad'; id: string }
+type FeedItem =
+  | { type: 'notice'; data: Notice; key: string }
+  | { type: 'ad'; key: string }
+
+const AD_INTERVAL = 6
 
 export default function HomeScreen() {
-  // 스와이프 가이드 표시 상태
-  const [showSwipeGuide, setShowSwipeGuide] = useState(false)
+  const { theme } = useTheme()
+  const router = useRouter()
+  const { isOnline } = useInternetStatus()
+  const { trackFeedLoadMoreAndMaybeShowAd } = useAds()
 
-  // 새로고침 피드백을 위한 이전 데이터 개수 추적
-  const previousNoticesCountRef = useRef<number>(0)
-  const shouldShowFeedbackRef = useRef<boolean>(false)
+  const selectedCategory = useCategoryFilterStore((s) => s.selectedCategory)
+  const setSelectedCategory = useCategoryFilterStore(
+    (s) => s.setSelectedCategory
+  )
+  const clearCategory = useCategoryFilterStore((s) => s.clearCategory)
+  const subscribedCategories = useCategoryStore((s) => s.subscribedCategories)
 
-  // 무한스크롤 훅을 호출하여 데이터, 로딩 상태, 에러 상태를 가져옵니다.
   const {
     data,
     isLoading,
-    error,
+    isError,
+    refetch,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-    refetch,
-    isRefetching,
-  } = useFetchNotices()
+  } = useFetchNotices(12)
 
-  // 네트워크 상태
-  const { isOnline } = useInternetStatus()
-  const { guardAsync } = useNetworkGuard()
-  const [showOfflineSnippet, setShowOfflineSnippet] = useState(false)
-  const snippetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const { showAd } = useInterstitialAd()
-  const { incrementHomeFeedLoadMoreCount, increaseCount, resetIfDateChanged } =
-    useAdStore()
-  const prevFeedPagesLenRef = useRef<number | null>(null)
+  const listRef = useRef<FlatList<FeedItem>>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [showSwipeGuide, setShowSwipeGuide] = useState(false)
+  const prevPageCountRef = useRef(0)
 
   useEffect(() => {
-    resetIfDateChanged()
-  }, [resetIfDateChanged])
+    setHomeScrollRef(listRef)
+    return () => setHomeScrollRef(null)
+  }, [])
 
-  // 무한스크롤: 다음 페이지가 붙을 때마다 카운트, 3번째마다 전면 광고
+  // 스와이프/북마크 가이드 최초 1회 노출
   useEffect(() => {
-    const len = data?.pages?.length ?? 0
-    if (len === 0) {
-      prevFeedPagesLenRef.current = null
-      return
+    AsyncStorage.getItem('hasSeenSwipeGuide')
+      .then((val) => {
+        if (val !== 'true') setShowSwipeGuide(true)
+      })
+      .catch(() => {})
+  }, [])
+
+  const handleDismissGuide = useCallback(() => {
+    setShowSwipeGuide(false)
+    AsyncStorage.setItem('hasSeenSwipeGuide', 'true').catch(() => {})
+  }, [])
+
+  // 다음 페이지 추가 로드 완료 시 쿨다운 기반 전면 광고 규칙 검사
+  const pageCount = data?.pages?.length ?? 0
+  useEffect(() => {
+    if (pageCount > prevPageCountRef.current && prevPageCountRef.current > 0) {
+      trackFeedLoadMoreAndMaybeShowAd(400)
     }
-    if (prevFeedPagesLenRef.current === null) {
-      prevFeedPagesLenRef.current = len
-      return
-    }
-    if (len < prevFeedPagesLenRef.current) {
-      prevFeedPagesLenRef.current = len
-      return
-    }
-    if (len > prevFeedPagesLenRef.current) {
-      const added = len - prevFeedPagesLenRef.current
-      prevFeedPagesLenRef.current = len
-      for (let i = 0; i < added; i++) {
-        incrementHomeFeedLoadMoreCount()
-        const { homeFeedLoadMoreCount, todayAdCount } = useAdStore.getState()
-        if (
-          canShowHomeFeedLoadMoreAd({
-            loadMoreCount: homeFeedLoadMoreCount,
-            todayCount: todayAdCount,
+    prevPageCountRef.current = pageCount
+  }, [pageCount, trackFeedLoadMoreAndMaybeShowAd])
+
+  useEffect(() => {
+    prevPageCountRef.current = 0
+  }, [selectedCategory])
+
+  // 중복 제거 + 6개마다 고단가 인라인 카드형 MREC 광고 삽입
+  const feedItems = useMemo<FeedItem[]>(() => {
+    if (!data?.pages) return []
+    const seen = new Set<string>()
+    const result: FeedItem[] = []
+    let noticeCount = 0
+
+    for (const page of data.pages) {
+      for (const notice of page.notices) {
+        if (!notice.content_hash || seen.has(notice.content_hash)) continue
+        seen.add(notice.content_hash)
+        result.push({
+          type: 'notice',
+          data: notice,
+          key: `notice-${notice.content_hash}`,
+        })
+        noticeCount += 1
+        if (noticeCount % AD_INTERVAL === 0) {
+          result.push({
+            type: 'ad',
+            key: `ad-inline-${noticeCount}`,
           })
-        ) {
-          setTimeout(() => {
-            showAd()
-            increaseCount()
-          }, 400)
         }
       }
     }
-  }, [
-    data?.pages?.length,
-    data?.pages,
-    incrementHomeFeedLoadMoreCount,
-    increaseCount,
-    showAd,
-  ])
-
-  // 공지사항 배열에 광고 아이템 삽입
-  const listData = useMemo<ListItem[]>(() => {
-    if (!data?.pages) return []
-
-    // 모든 페이지의 공지사항을 합치고 중복 제거
-    const allNotices = data.pages.flatMap((page) => page.notices)
-    const seen = new Set<string>()
-    const uniqueNotices = allNotices.filter((notice) => {
-      if (seen.has(notice.content_hash)) {
-        return false
-      }
-      seen.add(notice.content_hash)
-      return true
-    })
-
-    // 광고 삽입
-    const result: ListItem[] = []
-    const adInterval = 5
-    let adCount = 0
-
-    uniqueNotices.forEach((notice, index) => {
-      if (index !== 0 && index % adInterval === 0) {
-        adCount += 1
-        result.push({ type: 'ad', id: `ad-${adCount}` })
-      }
-      result.push({ type: 'notice', data: notice })
-    })
-
     return result
   }, [data])
 
-  // AsyncStorage에서 스와이프 가이드 확인 여부 체크
-  useEffect(() => {
-    const checkSwipeGuideStatus = async () => {
-      try {
-        const hasSeenSwipeGuide =
-          await AsyncStorage.getItem('hasSeenSwipeGuide')
-
-        // hasSeenSwipeGuide가 null이면 (처음 본 사용자) 가이드 표시
-        if (hasSeenSwipeGuide === null) {
-          setShowSwipeGuide(true)
-
-          // 가이드를 본 것으로 표시
-          await AsyncStorage.setItem('hasSeenSwipeGuide', 'true')
-        } else {
-          setShowSwipeGuide(false)
-        }
-      } catch (error) {
-        console.error('스와이프 가이드 상태 확인 중 오류:', error)
-      }
-    }
-
-    checkSwipeGuideStatus()
-  }, [])
-
-  // 다음 페이지 로드 함수
-  const handleLoadMore = () => {
-    if (!hasNextPage || isFetchingNextPage) return
-    if (isOnline === false) {
-      if (snippetTimerRef.current) clearTimeout(snippetTimerRef.current)
-      setShowOfflineSnippet(true)
-      snippetTimerRef.current = setTimeout(() => {
-        setShowOfflineSnippet(false)
-      }, 1000)
+  const handleRefresh = useCallback(async () => {
+    if (!isOnline) {
+      showInfoToast('오프라인 상태예요', '인터넷 연결을 확인해 주세요.')
       return
     }
-    fetchNextPage()
-  }
-
-  // 새로고침 완료 감지 (isRefetching이 false로 변경될 때)
-  useEffect(() => {
-    if (!isRefetching && shouldShowFeedbackRef.current) {
-      shouldShowFeedbackRef.current = false
-
-      // 약간의 딜레이를 두고 피드백 표시 (데이터 업데이트 대기)
-      setTimeout(() => {
-        const previousCount = previousNoticesCountRef.current
-        const newCount = data?.pages.flatMap((page) => page.notices).length || 0
-
-        // 항상 피드백 표시
-        if (newCount > previousCount) {
-          // 새로운 데이터가 있으면
-          showSuccessToast('새로운 공지사항이 업데이트되었어요')
-        } else if (newCount === previousCount && previousCount > 0) {
-          // 데이터 개수가 같고 데이터가 있으면
-          showInfoToast('최신 정보입니다')
-        } else {
-          // 데이터가 없어도 피드백 표시
-          showInfoToast('새로고침 완료')
-        }
-      }, 500)
-    }
-  }, [isRefetching, data])
-
-  // 새로고침 함수
-  const handleRefresh = guardAsync(async () => {
-    // 새로고침 시작 전 데이터 개수 저장
-    const currentCount = data?.pages.flatMap((page) => page.notices).length || 0
-    previousNoticesCountRef.current = currentCount
-    shouldShowFeedbackRef.current = true
-
+    setRefreshing(true)
     try {
       await refetch()
-    } catch (error) {
-      console.error('새로고침 실패:', error)
-      shouldShowFeedbackRef.current = false
+      showSuccessToast('최신 공지를 불러왔어요')
+    } finally {
+      setRefreshing(false)
     }
-  })
+  }, [isOnline, refetch])
 
-  const handleRetry = guardAsync(async () => {
-    await refetch()
-  })
+  const handleEndReached = useCallback(() => {
+    if (!isOnline || !hasNextPage || isFetchingNextPage) return
+    void fetchNextPage()
+  }, [isOnline, hasNextPage, isFetchingNextPage, fetchNextPage])
 
-  // 로딩 중일 때 보여줄 화면
+  const renderItem = useCallback(({ item }: { item: FeedItem }) => {
+    if (item.type === 'ad') {
+      return <CenterAdCard variant="inline-card" />
+    }
+    return <NoticeContent item={item.data} />
+  }, [])
+
+  const keyExtractor = useCallback((item: FeedItem) => item.key, [])
+
+  const listHeader = useMemo(() => {
+    return (
+      <View className="pt-2">
+        {/* 구독 게시판 빠른 필터 칩 바 */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: 12,
+            gap: 8,
+          }}
+        >
+          <Chip
+            label="전체"
+            tier="filter"
+            active={!selectedCategory}
+            onPress={() => clearCategory()}
+          />
+          {subscribedCategories.map((cat) => (
+            <Chip
+              key={cat.id}
+              label={cat.name}
+              tier="filter"
+              active={selectedCategory === cat.name}
+              onPress={() => setSelectedCategory(cat.name)}
+            />
+          ))}
+          <Chip
+            label="게시판 추가"
+            tier="filter"
+            leftIcon="add"
+            onPress={() => router.push('/managing-notification-subscriptions')}
+          />
+        </ScrollView>
+
+        {/* 전체 피드일 때 인기 스크랩 공지 캐러셀 */}
+        {!selectedCategory && <PopularNoticesSection />}
+
+        {/* 최신 공지 섹션 타이틀 */}
+        <View className="mb-2.5 flex-row items-center justify-between px-5">
+          <AppText variant="body15Bold" color={theme.text.strong}>
+            {selectedCategory ? `${selectedCategory} 공지` : '최신 공지사항'}
+          </AppText>
+          {selectedCategory && (
+            <Chip
+              label="전체 보기"
+              tier="badge"
+              onPress={() => clearCategory()}
+            />
+          )}
+        </View>
+
+        {showSwipeGuide && <SwipeGuideHeader onDismiss={handleDismissGuide} />}
+      </View>
+    )
+  }, [
+    selectedCategory,
+    subscribedCategories,
+    clearCategory,
+    setSelectedCategory,
+    router,
+    theme.text.strong,
+    showSwipeGuide,
+    handleDismissGuide,
+  ])
+
+  const listFooter = useMemo(() => {
+    if (isFetchingNextPage) {
+      return (
+        <View className="items-center py-6">
+          <ActivityIndicator size="small" color={theme.brand.normal} />
+        </View>
+      )
+    }
+    if (!hasNextPage && feedItems.length > 0) {
+      return (
+        <View className="items-center py-6">
+          <AppText variant="caption12" color={theme.text.disable}>
+            모든 공지를 확인했어요
+          </AppText>
+        </View>
+      )
+    }
+    return <View className="h-6" />
+  }, [
+    isFetchingNextPage,
+    hasNextPage,
+    feedItems.length,
+    theme.brand.normal,
+    theme.text.disable,
+  ])
+
   if (isLoading) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-white">
-        <ActivityIndicator size="large" color="#3B82F6" />
-      </SafeAreaView>
+      <View
+        className="flex-1 pt-3"
+        style={{ backgroundColor: theme.background.canvas }}
+      >
+        <SkeletonCard />
+        <SkeletonCard />
+        <SkeletonCard />
+        <SkeletonCard />
+      </View>
     )
   }
 
-  // 에러가 발생했을 때 보여줄 화면
-  if (error && (!data || data.pages.length === 0)) {
+  if (isError && feedItems.length === 0) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-white px-8">
-        <Ionicons name="cloud-offline" size={48} color="#EF4444" />
-        <Text className="mt-4 text-lg font-semibold text-gray-900">
-          데이터를 불러올 수 없어요
-        </Text>
-        <Text className="mt-1 text-center text-sm text-gray-500">
-          연결 상태를 확인한 뒤 다시 시도해 주세요.
-        </Text>
-        <View className="mt-6 w-full items-center">
-          <View className="w-full max-w-[240px]">
-            <Text
-              onPress={handleRetry}
-              className="rounded-lg bg-deu-light-blue px-4 py-3 text-center text-white"
-            >
-              다시 시도
-            </Text>
-          </View>
-        </View>
-      </SafeAreaView>
+      <View
+        className="flex-1"
+        style={{ backgroundColor: theme.background.canvas }}
+      >
+        <StateView
+          icon="cloud-offline-outline"
+          tone="urgent"
+          title="공지사항을 불러오지 못했어요"
+          description="네트워크 연결을 확인한 뒤 다시 시도해 주세요."
+          actionLabel="다시 불러오기"
+          onAction={() => void refetch()}
+        />
+      </View>
     )
   }
 
-  // 데이터 로딩이 완료되었을 때 공지사항 목록을 보여줍니다.
   return (
-    <View className="flex-1 bg-gray-50">
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
       <FlatList
-        ref={homeScrollRef}
-        data={listData}
-        renderItem={({ item }) => {
-          if (item.type === 'ad') {
-            return <CenterAdCard />
-          }
-          return <NoticeContent item={item.data} />
-        }}
-        keyExtractor={(item) =>
-          item.type === 'ad' ? item.id : item.data.content_hash
-        }
-        // 데이터가 없을 때 표시될 컴포넌트
+        ref={listRef}
+        data={feedItems}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
         ListEmptyComponent={
-          <View className="mt-20 flex-1 items-center justify-center">
-            <Text className="text-gray-500">표시할 공지사항이 없습니다.</Text>
-          </View>
-        }
-        // 리스트 끝에서 화면 높이의 80% 지점에서 다음 페이지 로드
-        onEndReached={handleLoadMore}
-        onEndReachedThreshold={0.3}
-        windowSize={10}
-        maxToRenderPerBatch={10}
-        updateCellsBatchingPeriod={50}
-        removeClippedSubviews={true}
-        // pull-to-refresh
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefetching}
-            onRefresh={handleRefresh}
-            colors={['#3B82F6']}
-            tintColor="#3B82F6"
-            progressViewOffset={showSwipeGuide ? 60 : 0}
-            title={isRefetching ? '새로고침 중...' : undefined}
-            titleColor="#6B7280"
+          <StateView
+            icon="document-text-outline"
+            title="표시할 공지사항이 없어요"
+            description={
+              selectedCategory
+                ? `'${selectedCategory}'에 등록된 최신 공지가 아직 없어요.`
+                : '잠시 후 다시 확인해 주세요.'
+            }
+            actionLabel={selectedCategory ? '전체 공지 보기' : '새로고침'}
+            onAction={() => {
+              if (selectedCategory) clearCategory()
+              else void refetch()
+            }}
           />
         }
-        // 다음 페이지 로딩 중일 때 하단에 로딩 표시
-        ListFooterComponent={
-          isFetchingNextPage || showOfflineSnippet ? (
-            <View className="items-center py-4">
-              {isFetchingNextPage ? (
-                <ActivityIndicator size="small" color="#3B82F6" />
-              ) : (
-                <View className="w-full px-4">
-                  <View className="mb-3 h-24 w-full rounded-lg bg-gray-200" />
-                  <View className="mb-3 h-24 w-full rounded-lg bg-gray-200" />
-                  <View className="mb-3 h-24 w-full rounded-lg bg-gray-200" />
-                </View>
-              )}
-            </View>
-          ) : null
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={theme.brand.normal}
+            colors={[theme.brand.normal]}
+          />
         }
-        // showSwipeGuide가 true일 때만 스와이프 가이드 헤더 표시
-        ListHeaderComponent={showSwipeGuide ? <SwipeGuideHeader /> : null}
+        onEndReached={handleEndReached}
+        onEndReachedThreshold={0.4}
+        removeClippedSubviews
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        showsVerticalScrollIndicator={false}
       />
     </View>
   )
