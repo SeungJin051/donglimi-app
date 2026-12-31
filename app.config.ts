@@ -1,5 +1,15 @@
 import type { ExpoConfig } from 'expo/config'
 
+const googleServicesEnv = process.env.GOOGLE_SERVICES_JSON?.trim()
+const isGoogleServicesFilePath = Boolean(
+  googleServicesEnv &&
+    (googleServicesEnv.startsWith('/') || googleServicesEnv.startsWith('.')) &&
+    googleServicesEnv.endsWith('.json')
+)
+const resolvedGoogleServicesFile = isGoogleServicesFilePath
+  ? googleServicesEnv
+  : './google-services.json'
+
 const config: ExpoConfig = {
   name: '동리미',
   slug: 'donglimi-app',
@@ -26,7 +36,9 @@ const config: ExpoConfig = {
   },
   android: {
     versionCode: 49,
-    googleServicesFile: './google-services.json',
+    ...(resolvedGoogleServicesFile
+      ? { googleServicesFile: resolvedGoogleServicesFile }
+      : {}),
     adaptiveIcon: {
       foregroundImage: './src/assets/images/adaptive-icon.png',
       backgroundColor: '#1B64DA',

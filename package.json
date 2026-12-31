@@ -11,7 +11,7 @@
     "prepare": "husky",
     "lint": "eslint . --fix",
     "typecheck": "tsc --noEmit",
-    "eas-build-pre-build": "if [ \"$EAS_BUILD_PLATFORM\" = \"android\" ]; then echo \"$GOOGLE_SERVICES_JSON\" | base64 -d > google-services.json || true; fi"
+    "eas-build-pre-build": "if [ \"$EAS_BUILD_PLATFORM\" = \"android\" ] && [ -n \"$GOOGLE_SERVICES_JSON\" ]; then if [ -f \"$GOOGLE_SERVICES_JSON\" ]; then cp \"$GOOGLE_SERVICES_JSON\" google-services.json; else printf '%s' \"$GOOGLE_SERVICES_JSON\" | base64 -d > google-services.json; fi; fi"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",

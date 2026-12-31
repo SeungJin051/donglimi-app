@@ -31,7 +31,13 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+
+# Firebase native service configs (injected via EAS secrets in CI/CD)
+google-services.json
+GoogleService-Info.plist
 
 # typescript
 *.tsbuildinfo
