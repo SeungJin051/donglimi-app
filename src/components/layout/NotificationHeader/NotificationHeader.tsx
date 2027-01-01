@@ -19,7 +19,7 @@ export function NotificationHeader() {
         backgroundColor: theme.background.layer1,
         paddingTop: insets.top + 4,
         paddingBottom: 8,
-        paddingHorizontal: tabHeaderLayout.paddingHorizontal,
+        paddingHorizontal: 16,
         borderBottomWidth: 1,
         borderBottomColor: theme.line.normal,
       }}
@@ -28,9 +28,23 @@ export function NotificationHeader() {
         className="flex-row items-center justify-between"
         style={{ height: tabHeaderLayout.rowHeight }}
       >
-        <AppText variant="head20" color={theme.text.strong}>
-          알림함
-        </AppText>
+        <View className="flex-row items-center gap-1.5">
+          <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) router.back()
+              else router.replace('/(tabs)')
+            }}
+            activeOpacity={pressOpacity.icon}
+            className="h-9 w-9 items-center justify-center rounded-xl"
+            accessibilityLabel="뒤로 가기"
+          >
+            <Ionicons name="chevron-back" size={24} color={theme.text.strong} />
+          </TouchableOpacity>
+          <AppText variant="head18" color={theme.text.strong}>
+            알림함
+          </AppText>
+        </View>
+
         <TouchableOpacity
           onPress={() => router.push('/notification-setting')}
           activeOpacity={pressOpacity.icon}

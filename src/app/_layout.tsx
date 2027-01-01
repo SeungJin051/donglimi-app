@@ -1,16 +1,20 @@
+import '@/utils/suppressDevWarnings'
 import 'react-native-gesture-handler'
 import '../../global.css'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { useFonts } from 'expo-font'
-import { Drawer } from 'expo-router/drawer'
+import { Stack, useSegments } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
-import { SafeAreaProvider } from 'react-native-safe-area-context'
+import {
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context'
 import Toast from 'react-native-toast-message'
 
 import PretendardBold from '@/assets/fonts/Pretendard-Bold.otf'
@@ -19,9 +23,10 @@ import PretendardMedium from '@/assets/fonts/Pretendard-Medium.otf'
 import PretendardRegular from '@/assets/fonts/Pretendard-Regular.otf'
 import PretendardSemiBold from '@/assets/fonts/Pretendard-SemiBold.otf'
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary/ErrorBoundary'
-import HomeDrawer from '@/components/layout/HomeDrawer/HomeDrawer'
 import { RefetchOnReconnectBridge } from '@/components/network/RefetchOnReconnectBridge'
 import { toastConfig } from '@/components/ui/CustomToast/CustomToast'
+import { UpdatePromptModal } from '@/components/update/UpdatePromptModal'
+import { WhatsNewModal } from '@/components/update/WhatsNewModal'
 import { useAndroidChannel } from '@/hooks/useAndroidChannel'
 import { useNotificationResponseLinkAd } from '@/hooks/useNotificationResponseLinkAd'
 import { useOnboardingCheck } from '@/hooks/useOnboardingCheck'
@@ -35,7 +40,10 @@ SplashScreen.preventAutoHideAsync().catch(() => {})
 
 function AppShell() {
   const { theme, isDark } = useTheme()
+  const insets = useSafeAreaInsets()
   const { isReady, isOnboardingComplete } = useOnboardingCheck()
+  const segments = useSegments()
+  const [splashFallbackReady, setSplashFallbackReady] = useState(false)
 
   const [fontsLoaded, fontError] = useFonts({
     'Pretendard-Regular': PretendardRegular,
@@ -45,15 +53,30 @@ function AppShell() {
     'Pretendard-ExtraBold': PretendardExtraBold,
   })
 
+  const inOnboarding = segments[0] === 'onboarding'
+  const isRouteAligned =
+    isOnboardingComplete === null
+      ? false
+      : isOnboardingComplete
+        ? !inOnboarding
+        : inOnboarding
+
   const appReady = isReady && (fontsLoaded || Boolean(fontError))
+  const canHideSplash = appReady && (isRouteAligned || splashFallbackReady)
 
   useAndroidChannel()
 
   useEffect(() => {
-    if (appReady) {
+    if (!appReady) return
+    const timer = setTimeout(() => setSplashFallbackReady(true), 1500)
+    return () => clearTimeout(timer)
+  }, [appReady])
+
+  useEffect(() => {
+    if (canHideSplash) {
       SplashScreen.hideAsync().catch(() => {})
     }
-  }, [appReady])
+  }, [canHideSplash])
 
   return (
     <AdProvider enabled={Boolean(appReady && isOnboardingComplete)}>
@@ -67,23 +90,35 @@ function AppShell() {
           <StatusBar style={isDark ? 'light' : 'dark'} />
           <BottomSheetModalProvider>
             <RefetchOnReconnectBridge />
-            <Drawer
-              drawerContent={(props) => <HomeDrawer {...props} />}
+            <Stack
               screenOptions={{
                 headerShown: false,
-                swipeEnabled: false,
-                drawerStyle: {
-                  backgroundColor: theme.background.layer1,
-                  width: '82%',
+                contentStyle: {
+                  backgroundColor: theme.background.canvas,
                 },
               }}
             >
-              <Drawer.Screen
-                name="(tabs)"
-                options={{ drawerLabel: '홈', title: '홈' }}
-              />
-            </Drawer>
-            <Toast config={toastConfig} />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="notifications/index" />
+              <Stack.Screen name="homepage-search/index" />
+              <Stack.Screen name="managing-notification-subscriptions/index" />
+              <Stack.Screen name="notification-setting/index" />
+              <Stack.Screen name="(settings)/open-source-licenses/index" />
+              <Stack.Screen name="(settings)/privacy-policy/index" />
+              <Stack.Screen name="(settings)/suggestion/index" />
+              <Stack.Screen name="(settings)/terms-of-service/index" />
+            </Stack>
+            <UpdatePromptModal
+              enabled={Boolean(appReady && isOnboardingComplete)}
+            />
+            <WhatsNewModal
+              enabled={Boolean(appReady && isOnboardingComplete)}
+            />
+            <Toast
+              config={toastConfig}
+              bottomOffset={Math.max(insets.bottom, 12) + 78}
+            />
           </BottomSheetModalProvider>
         </GestureHandlerRootView>
       </InAppBrowserProvider>

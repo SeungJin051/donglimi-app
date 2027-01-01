@@ -33,7 +33,10 @@ export function SettingDetailHeader({ title }: SettingDetailHeaderProps) {
         style={{ height: tabHeaderLayout.rowHeight }}
       >
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) router.back()
+            else router.replace('/(tabs)')
+          }}
           activeOpacity={pressOpacity.icon}
           className="h-9 w-9 items-center justify-center rounded-xl"
           accessibilityLabel="뒤로 가기"
