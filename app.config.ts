@@ -14,14 +14,14 @@ const config: ExpoConfig = {
   name: '동리미',
   slug: 'donglimi-app',
   version: '2.0.0',
-  orientation: 'portrait',
+  orientation: 'default',
   icon: './src/assets/images/icon.png',
   scheme: 'donglimiapp',
   userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.seungjin051.donglimiapp',
-    buildNumber: '49',
+    buildNumber: '50',
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSAppTransportSecurity: {
@@ -35,13 +35,13 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    versionCode: 49,
+    versionCode: 50,
     ...(resolvedGoogleServicesFile
       ? { googleServicesFile: resolvedGoogleServicesFile }
       : {}),
     adaptiveIcon: {
       foregroundImage: './src/assets/images/adaptive-icon.png',
-      backgroundColor: '#1B64DA',
+      backgroundColor: '#FFFFFF',
     },
     predictiveBackGestureEnabled: false,
     package: 'com.seungjin051.donglimiapp',
@@ -58,9 +58,9 @@ const config: ExpoConfig = {
       'expo-splash-screen',
       {
         image: './src/assets/images/splash.png',
-        imageWidth: 180,
+        imageWidth: 160,
         resizeMode: 'contain',
-        backgroundColor: '#1B64DA',
+        backgroundColor: '#FFFFFF',
         dark: {
           image: './src/assets/images/splash.png',
           backgroundColor: '#0D0E0F',

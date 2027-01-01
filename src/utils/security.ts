@@ -12,13 +12,44 @@ const ALLOWED_EXTERNAL_PROTOCOLS = new Set([
   'mailto:',
 ])
 
+const ALLOWED_NON_HTTP_SCHEMES = new Set(['tel:', 'mailto:'])
+
 const INSECURE_HTTP_ALLOWED_HOSTS = new Set(['lib.deu.ac.kr'])
+
+const ALLOWED_STORE_HOSTS = new Set([
+  'apps.apple.com',
+  'itunes.apple.com',
+  'play.google.com',
+])
+
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!ipv4) return false
+  const a = Number(ipv4[1])
+  const b = Number(ipv4[2])
+  if (a === 10 || a === 127 || a === 0) return true
+  if (a === 169 && b === 254) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
 
 /**
  * Validates and sanitizes an HTTP(S) URL for WebView or external browser use.
- * Rejects non-HTTP schemes (javascript:, data:, file:, intent:, etc.).
- * Only permits plain http:// for known university hosts with legacy SSL;
- * all other http:// URLs are upgraded or rejected unless safe.
+ * Rejects non-HTTP schemes (javascript:, data:, file:, intent:, etc.),
+ * embedded credentials (user:pass@host), and private/loopback SSRF targets.
+ * Only permits plain http:// for lib.deu.ac.kr (matching iOS ATS exception);
+ * all other http:// URLs are upgraded to https:// by default (MASVS-NETWORK).
  */
 export function sanitizeHttpUrl(
   rawUrl: string | null | undefined
@@ -29,6 +60,11 @@ export function sanitizeHttpUrl(
 
   try {
     const parsed = new URL(trimmed)
+    // Reject embedded credentials (phishing / spoofed authority vector)
+    if (parsed.username || parsed.password) return null
+    // Reject loopback / RFC1918 / link-local SSRF targets
+    if (isPrivateOrLoopbackHost(parsed.hostname)) return null
+
     if (parsed.protocol === 'https:') {
       return parsed.toString()
     }
@@ -36,18 +72,53 @@ export function sanitizeHttpUrl(
       const host = parsed.hostname.toLowerCase()
       if (
         INSECURE_HTTP_ALLOWED_HOSTS.has(host) ||
-        host.endsWith('.deu.ac.kr') ||
-        host === 'deu.ac.kr'
+        host.endsWith('.lib.deu.ac.kr')
       ) {
         return parsed.toString()
       }
-      // Upgrade arbitrary http links to https by default (MASVS-NETWORK)
+      // Upgrade all other http links to https by default (matches iOS ATS)
       parsed.protocol = 'https:'
       return parsed.toString()
     }
     return null
   } catch {
     return null
+  }
+}
+
+/**
+ * Validates remote store URLs (e.g. from Firestore app_config/version)
+ * against official App Store / Play Store hosts only.
+ */
+export function sanitizeStoreUrl(
+  rawUrl: string | null | undefined
+): string | null {
+  const safe = sanitizeHttpUrl(rawUrl)
+  if (!safe) return null
+  try {
+    const parsed = new URL(safe)
+    if (parsed.protocol !== 'https:') return null
+    return ALLOWED_STORE_HOSTS.has(parsed.hostname.toLowerCase()) ? safe : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Checks whether a URL uses an allowed non-HTTP external scheme (tel:, mailto:).
+ */
+export function isAllowedExternalScheme(
+  rawUrl: string | null | undefined
+): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.length > 2048) return false
+
+  try {
+    const parsed = new URL(trimmed)
+    return ALLOWED_NON_HTTP_SCHEMES.has(parsed.protocol)
+  } catch {
+    return false
   }
 }
 

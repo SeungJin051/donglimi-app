@@ -2,6 +2,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -51,6 +52,17 @@ export function InAppBrowserProvider({
   )
   const trackAdOnCloseRef = useRef(false)
   const onCloseCallbackRef = useRef<(() => void) | undefined>(undefined)
+  const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  )
+
+  useEffect(() => {
+    return () => {
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current)
+      }
+    }
+  }, [])
 
   const openUrl = useCallback(
     (rawUrl: string, options?: OpenBrowserOptions) => {
@@ -72,7 +84,14 @@ export function InAppBrowserProvider({
             showInfoToast('브라우저를 열지 못했어요')
           })
           .finally(() => {
-            setTimeout(() => setSuppressAppOpen(false), 1500)
+            if (suppressResetTimerRef.current) {
+              clearTimeout(suppressResetTimerRef.current)
+            }
+            suppressResetTimerRef.current = setTimeout(() => {
+              suppressResetTimerRef.current = null
+              setSuppressAppOpen(false)
+            }, 1500)
+            options?.onClose?.()
             if (options?.trackAdOnClose) {
               trackLinkOpenAndMaybeShowAd(450)
             }

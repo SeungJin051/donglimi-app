@@ -44,6 +44,7 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
   >(true)
   const [checking, setChecking] = useState<boolean>(true)
   const wasOfflineRef = useRef<boolean>(false)
+  const hasFlushedOnStartRef = useRef<boolean>(false)
 
   const applyNetState = useCallback((state: NetInfoState) => {
     setIsConnected(state.isConnected)
@@ -53,8 +54,9 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
     const online = resolveOnline(state)
     if (!online) {
       wasOfflineRef.current = true
-    } else if (wasOfflineRef.current) {
+    } else if (wasOfflineRef.current || !hasFlushedOnStartRef.current) {
       wasOfflineRef.current = false
+      hasFlushedOnStartRef.current = true
       void flushScrapQueue()
     }
   }, [])

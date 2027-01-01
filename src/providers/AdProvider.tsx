@@ -64,20 +64,43 @@ export function AdProvider({
   const suppressAppOpenRef = useRef(false)
   const appStateRef = useRef(AppState.currentState)
   const backgroundedAtRef = useRef<number | null>(null)
+  const pendingShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hasInitializedRef = useRef(false)
+  const isMountedRef = useRef(true)
+  const cleanupsRef = useRef<(() => void)[]>([])
 
   const setSuppressAppOpen = useCallback((suppressed: boolean) => {
     suppressAppOpenRef.current = suppressed
   }, [])
 
-  // SDK 1회 초기화 + Interstitial & AppOpen 프리로드
+  // 언마운트 시 모든 리스너·타이머 정리
   useEffect(() => {
-    let isMounted = true
-    const cleanups: (() => void)[] = []
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      if (interstitialRetryTimerRef.current) {
+        clearTimeout(interstitialRetryTimerRef.current)
+      }
+      if (appOpenRetryTimerRef.current) {
+        clearTimeout(appOpenRetryTimerRef.current)
+      }
+      if (pendingShowTimerRef.current) {
+        clearTimeout(pendingShowTimerRef.current)
+      }
+      cleanupsRef.current.forEach((fn) => fn())
+      cleanupsRef.current = []
+    }
+  }, [])
+
+  // 온보딩 완료(enabled=true) 이후 1회만 SDK 초기화 + Interstitial & AppOpen 프리로드
+  useEffect(() => {
+    if (!enabled || hasInitializedRef.current) return
+    hasInitializedRef.current = true
 
     const initAds = async () => {
       try {
         await mobileAds().initialize()
-        if (!isMounted) return
+        if (!isMountedRef.current) return
 
         // 1) Interstitial Ad 설정
         const interstitialUnitId = getInterstitialAdUnitId()
@@ -124,7 +147,11 @@ export function AdProvider({
                 interstitialRetryCountRef.current += 1
                 const backoffMs =
                   10_000 * 2 ** (interstitialRetryCountRef.current - 1)
+                if (interstitialRetryTimerRef.current) {
+                  clearTimeout(interstitialRetryTimerRef.current)
+                }
                 interstitialRetryTimerRef.current = setTimeout(() => {
+                  if (!isMountedRef.current) return
                   try {
                     ad.load()
                   } catch {
@@ -135,7 +162,12 @@ export function AdProvider({
             }
           )
 
-          cleanups.push(unsubLoaded, unsubOpened, unsubClosed, unsubError)
+          cleanupsRef.current.push(
+            unsubLoaded,
+            unsubOpened,
+            unsubClosed,
+            unsubError
+          )
           ad.load()
         }
 
@@ -187,7 +219,11 @@ export function AdProvider({
                 appOpenRetryCountRef.current += 1
                 const backoffMs =
                   15_000 * 2 ** (appOpenRetryCountRef.current - 1)
+                if (appOpenRetryTimerRef.current) {
+                  clearTimeout(appOpenRetryTimerRef.current)
+                }
                 appOpenRetryTimerRef.current = setTimeout(() => {
+                  if (!isMountedRef.current) return
                   try {
                     openAd.load()
                   } catch {
@@ -198,27 +234,22 @@ export function AdProvider({
             }
           )
 
-          cleanups.push(unsubLoaded, unsubOpened, unsubClosed, unsubError)
+          cleanupsRef.current.push(
+            unsubLoaded,
+            unsubOpened,
+            unsubClosed,
+            unsubError
+          )
           openAd.load()
         }
       } catch (error) {
+        hasInitializedRef.current = false
         devWarn('[AdProvider] AdMob init failed:', error)
       }
     }
 
-    initAds()
-
-    return () => {
-      isMounted = false
-      if (interstitialRetryTimerRef.current) {
-        clearTimeout(interstitialRetryTimerRef.current)
-      }
-      if (appOpenRetryTimerRef.current) {
-        clearTimeout(appOpenRetryTimerRef.current)
-      }
-      cleanups.forEach((fn) => fn())
-    }
-  }, [])
+    void initAds()
+  }, [enabled])
 
   // 백그라운드 → 포그라운드 복귀 시 App Open Ad 노출 (45분 쿨다운)
   useEffect(() => {
@@ -256,11 +287,10 @@ export function AdProvider({
 
         const openAd = appOpenRef.current
         if (openAd && appOpenLoadedRef.current) {
-          try {
-            openAd.show()
-          } catch (error) {
+          Promise.resolve(openAd.show()).catch((error) => {
+            appOpenLoadedRef.current = false
             devWarn('[AdProvider] AppOpen show failed:', error)
-          }
+          })
         } else if (openAd) {
           try {
             openAd.load()
@@ -290,7 +320,10 @@ export function AdProvider({
     }
 
     try {
-      ad.show()
+      Promise.resolve(ad.show()).catch((error) => {
+        devWarn('[AdProvider] Interstitial show failed:', error)
+        interstitialLoadedRef.current = false
+      })
       return true
     } catch (error) {
       devWarn('[AdProvider] Interstitial show failed:', error)
@@ -298,6 +331,20 @@ export function AdProvider({
       return false
     }
   }, [enabled])
+
+  const scheduleShowAd = useCallback(
+    (delayMs: number) => {
+      if (pendingShowTimerRef.current) {
+        clearTimeout(pendingShowTimerRef.current)
+      }
+      pendingShowTimerRef.current = setTimeout(() => {
+        pendingShowTimerRef.current = null
+        if (!isMountedRef.current) return
+        showAd()
+      }, delayMs)
+    },
+    [showAd]
+  )
 
   const trackLinkOpenAndMaybeShowAd = useCallback(
     (delayMs = 450) => {
@@ -314,12 +361,10 @@ export function AdProvider({
           lastInterstitialAt,
         })
       ) {
-        setTimeout(() => {
-          showAd()
-        }, delayMs)
+        scheduleShowAd(delayMs)
       }
     },
-    [enabled, showAd]
+    [enabled, scheduleShowAd]
   )
 
   const trackFeedLoadMoreAndMaybeShowAd = useCallback(
@@ -337,12 +382,10 @@ export function AdProvider({
           lastInterstitialAt,
         })
       ) {
-        setTimeout(() => {
-          showAd()
-        }, delayMs)
+        scheduleShowAd(delayMs)
       }
     },
-    [enabled, showAd]
+    [enabled, scheduleShowAd]
   )
 
   const value = useMemo<AdContextValue>(

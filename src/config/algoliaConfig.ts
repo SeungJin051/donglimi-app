@@ -1,6 +1,6 @@
 import { algoliasearch, type SearchClient } from 'algoliasearch'
 
-import { devWarn } from '@/utils/security'
+import { devLog } from '@/utils/security'
 
 const ALGOLIA_APPLICATION_ID = process.env.EXPO_PUBLIC_ALGOLIA_APPLICATION_ID
 const ALGOLIA_SEARCH_ONLY_API_KEY =
@@ -16,7 +16,7 @@ export const searchClient: SearchClient | null = isAlgoliaConfigured
   : null
 
 if (!isAlgoliaConfigured) {
-  devWarn('[Algolia] 환경변수가 설정되지 않아 검색 기능이 비활성화됩니다.')
+  devLog('[Algolia] 환경변수가 설정되지 않아 검색 기능이 비활성화됩니다.')
 }
 
 export const NOTICES_INDEX = 'notices'

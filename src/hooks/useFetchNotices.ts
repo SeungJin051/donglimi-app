@@ -19,6 +19,17 @@ import { mapFirestoreDocToNotice } from '@/utils/noticeMappers'
 type FetchNoticesPageResult = {
   notices: Notice[]
   lastVisible?: QueryDocumentSnapshot<DocumentData>
+  usedFallback?: boolean
+}
+
+function getNoticeTimestampMs(notice: Notice): number {
+  const saved = notice.saved_at
+  if (!saved) return 0
+  if (typeof saved === 'object' && 'seconds' in saved) {
+    return (saved.seconds ?? 0) * 1000
+  }
+  const parsed = new Date(saved as string | number | Date).getTime()
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 const fetchNoticesPage = async ({
@@ -45,12 +56,30 @@ const fetchNoticesPage = async ({
     ? query(base, startAfter(pageParam), limit(limitCount))
     : query(base, limit(limitCount))
 
-  const snap = await getDocs(q)
-  const docs = snap.docs
-  const notices = docs.map(mapFirestoreDocToNotice)
-  const lastVisible = docs.length > 0 ? docs[docs.length - 1] : undefined
+  try {
+    const snap = await getDocs(q)
+    const docs = snap.docs
+    const notices = docs.map(mapFirestoreDocToNotice)
+    const lastVisible = docs.length > 0 ? docs[docs.length - 1] : undefined
 
-  return { notices, lastVisible }
+    return { notices, lastVisible, usedFallback: false }
+  } catch (err) {
+    // 복합 인덱스(department + saved_at)가 아직 생성 중이거나 없을 때 단일 필드 조회 + 클라이언트 정렬로 자동 폴백
+    const code = (err as { code?: string })?.code
+    if (category && code === 'failed-precondition' && !pageParam) {
+      const fallbackQuery = query(
+        noticesRef,
+        where('department', '==', category),
+        limit(Math.max(limitCount * 5, 60))
+      )
+      const fallbackSnap = await getDocs(fallbackQuery)
+      const notices = fallbackSnap.docs
+        .map(mapFirestoreDocToNotice)
+        .sort((a, b) => getNoticeTimestampMs(b) - getNoticeTimestampMs(a))
+      return { notices, lastVisible: undefined, usedFallback: true }
+    }
+    throw err
+  }
 }
 
 export const useFetchNotices = (limitCount = 10) => {
@@ -69,6 +98,7 @@ export const useFetchNotices = (limitCount = 10) => {
       | QueryDocumentSnapshot<DocumentData>
       | undefined,
     getNextPageParam: (lastPage) => {
+      if (lastPage.usedFallback) return undefined
       if (lastPage.notices.length < limitCount) return undefined
       return lastPage.lastVisible
     },

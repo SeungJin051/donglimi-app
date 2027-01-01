@@ -1,7 +1,7 @@
 import { initializeApp, getApps, FirebaseApp } from 'firebase/app'
 import { getFirestore, Firestore } from 'firebase/firestore'
 
-import { devWarn } from '@/utils/security'
+import { devLog, devWarn } from '@/utils/security'
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -19,7 +19,7 @@ let db: Firestore | undefined
 try {
   if (getApps().length === 0) {
     if (!firebaseConfig.apiKey || !firebaseConfig.projectId) {
-      devWarn(
+      devLog(
         '[Firebase] configuration is missing required fields. Some features may not work.'
       )
     } else {
