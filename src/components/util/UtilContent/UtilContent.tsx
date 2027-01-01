@@ -1,272 +1,234 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 
-import { Ionicons, MaterialIcons } from '@expo/vector-icons'
-import * as Haptics from 'expo-haptics'
-import {
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-  TouchableOpacity,
-  View,
-} from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useRouter } from 'expo-router'
+import { Image, ScrollView, TouchableOpacity, View } from 'react-native'
 
+import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
 import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
-import { AppText, Button, Card, Chip } from '@/components/ui/primitives'
-import { quickItem } from '@/constants/utilContent'
 import {
-  useAcademicSchedule,
-  type AcademicScheduleItem,
-} from '@/hooks/useAcademicSchedule'
+  AppText,
+  Button,
+  ScheduleHeroSkeleton,
+} from '@/components/ui/primitives'
+import { formatSemesterLabel, getDDayAccentColor } from '@/constants/schedule'
+import { quickItem } from '@/constants/utilContent'
+import { useFetchNotices } from '@/hooks/useFetchNotices'
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
+import { useScheduleReminderToggle } from '@/hooks/useScheduleReminderToggle'
+import { useUnifiedSchedules } from '@/hooks/useUnifiedSchedules'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
 import { useReminderStore } from '@/store/reminderStore'
 import { pressOpacity, radius, useTheme } from '@/theme'
-import { calculateDDay, type DDayResult } from '@/utils/dDay'
-import {
-  buildAcademicReminderDate,
-  cancelLocalReminder,
-  scheduleLocalReminder,
-} from '@/utils/localReminders'
-import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
-
-interface EnrichedSchedule extends AcademicScheduleItem {
-  dday: DDayResult
-  reminderKey: string
-}
+import { getRelativeOrFormattedDate } from '@/utils/dateUtils'
+import { getDepartmentTone } from '@/utils/departmentStyles'
+import { registerTabScrollRef } from '@/utils/scrollRefs'
 
 export const UtilContent = () => {
   const { theme } = useTheme()
-  const { openUrl } = useInAppBrowser()
+  const router = useRouter()
+  const { isDualPane, dualMaxWidth, horizontalPadding } = useResponsiveLayout()
+  const { openUrl, openNotice } = useInAppBrowser()
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null)
+
+  useEffect(() => {
+    registerTabScrollRef('index', scrollRef)
+    return () => registerTabScrollRef('index', null)
+  }, [])
+
   const {
-    schedules: academicSchedules,
+    upcomingItems: allUpcoming,
     academicYear,
     semester,
-    url: academicScheduleUrl,
     isLoading,
+    isRefetching,
     error,
     refetch,
-  } = useAcademicSchedule()
+  } = useUnifiedSchedules()
 
+  const handleToggleReminder = useScheduleReminderToggle()
+  const { data: noticesData } = useFetchNotices(6)
   const reminders = useReminderStore((s) => s.reminders)
-  const [selectedMonth, setSelectedMonth] = useState<'upcoming' | number>(
-    'upcoming'
-  )
-  const [expandedAll, setExpandedAll] = useState(false)
 
-  const enrichedSchedules = useMemo<EnrichedSchedule[]>(() => {
-    return academicSchedules.map((plan) => ({
-      ...plan,
-      dday: calculateDDay(plan.date, academicYear),
-      reminderKey: `academic:${academicYear}:${plan.id}`,
-    }))
-  }, [academicSchedules, academicYear])
-
-  const availableMonths = useMemo(() => {
-    const months = new Set<number>()
-    enrichedSchedules.forEach((s) => {
-      if (s.dday.month) months.add(s.dday.month)
-    })
-    return Array.from(months).sort((a, b) => a - b)
-  }, [enrichedSchedules])
-
-  const displayedSchedules = useMemo(() => {
-    const filtered =
-      selectedMonth === 'upcoming'
-        ? enrichedSchedules.filter((s) => s.dday.isUpcoming)
-        : enrichedSchedules.filter((s) => s.dday.month === selectedMonth)
-
-    if (selectedMonth === 'upcoming' && !expandedAll) {
-      return filtered.slice(0, 5)
-    }
-    return filtered
-  }, [enrichedSchedules, selectedMonth, expandedAll])
-
-  const upcomingCount = useMemo(
-    () => enrichedSchedules.filter((s) => s.dday.isUpcoming).length,
-    [enrichedSchedules]
+  const heroItem = allUpcoming[0] ?? null
+  const secondaryItems = useMemo(() => allUpcoming.slice(1, 3), [allUpcoming])
+  const personalCount = useMemo(
+    () => allUpcoming.filter((i) => i.source === 'mine').length,
+    [allUpcoming]
   )
 
-  const handleToggleReminder = useCallback(
-    async (plan: EnrichedSchedule) => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
-      const existing = reminders[plan.reminderKey]
-      if (existing) {
-        await cancelLocalReminder(plan.reminderKey)
-        showSuccessToast('일정 리마인더를 취소했어요')
-        return
-      }
-
-      if (!plan.dday.targetDate || !plan.dday.isUpcoming) {
-        showInfoToast('이미 지난 일정이에요')
-        return
-      }
-
-      const triggerDate = buildAcademicReminderDate(plan.dday.targetDate)
-      if (!triggerDate) {
-        showInfoToast('알림을 예약할 수 없는 일정이에요')
-        return
-      }
-
-      const scheduled = await scheduleLocalReminder({
-        key: plan.reminderKey,
-        title: '동리미 학사일정 리마인더',
-        body: `${plan.title} (${plan.date})`,
-        triggerDate,
-        type: 'academic',
-        link: academicScheduleUrl,
+  const latestNotices = useMemo(() => {
+    const firstPage = noticesData?.pages?.[0]?.notices ?? []
+    const seen = new Set<string>()
+    return firstPage
+      .filter((n) => {
+        if (!n.content_hash || seen.has(n.content_hash)) return false
+        seen.add(n.content_hash)
+        return true
       })
+      .slice(0, 3)
+  }, [noticesData])
 
-      if (scheduled) {
-        Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success
-        ).catch(() => {})
-        const month = triggerDate.getMonth() + 1
-        const day = triggerDate.getDate()
-        showSuccessToast(
-          '학사일정 리마인더를 등록했어요',
-          `${month}월 ${day}일 오전에 알려드릴게요`
-        )
-      } else {
-        Alert.alert(
-          '알림 권한 필요',
-          '기기 설정에서 알림 권한을 허용하면 D-day 리마인더를 받을 수 있어요.'
-        )
-      }
-    },
-    [reminders, academicScheduleUrl]
-  )
+  const heroHasReminder = heroItem
+    ? Boolean(
+        reminders[heroItem.reminderKey] &&
+          reminders[heroItem.reminderKey].triggerAt > Date.now()
+      )
+    : false
 
-  const getToneColors = (tone: DDayResult['tone']) => {
-    if (tone === 'urgent') return theme.status.urgent
-    if (tone === 'caution') return theme.status.caution
-    if (tone === 'info') return theme.status.info
-    if (tone === 'eligible') return theme.status.eligible
-    return { bg: theme.background.layer3, text: theme.text.alternative }
-  }
-
-  return (
-    <ScrollView
-      style={{ backgroundColor: theme.background.canvas }}
-      contentContainerStyle={{ paddingBottom: 32 }}
-      showsVerticalScrollIndicator={false}
+  const heroScheduleSection = (
+    <View
+      className="p-5"
+      style={{
+        backgroundColor: theme.background.layer2,
+        borderRadius: radius.lg,
+      }}
     >
-      {/* 상단 어댑티브 배너 */}
-      <CenterAdCard variant="compact" />
+      <View className="mb-2 flex-row items-center justify-between">
+        <AppText variant="caption12" color={theme.text.alternative} tabular>
+          {academicYear}학년도
+          {semester ? ` ${formatSemesterLabel(semester)}` : ''} ·{' '}
+          {heroItem &&
+          heroItem.source === 'school' &&
+          heroItem.startKey === heroItem.endKey
+            ? '다음 일정'
+            : '다음 마감'}
+        </AppText>
 
-      <View className="gap-4 px-4 pt-3.5">
-        {/* 앱 내 월별 학사일정 + D-Day 리마인더 카드 */}
-        <Card>
-          <View className="mb-3 flex-row items-center justify-between">
-            <View>
-              <AppText variant="head18" color={theme.text.strong}>
-                주요 학사일정
-              </AppText>
+        <TouchableOpacity
+          onPress={() => router.navigate('/(tabs)/schedule')}
+          activeOpacity={pressOpacity.icon}
+          className="flex-row items-center gap-0.5 py-0.5 pl-2"
+        >
+          <AppText variant="caption12Bold" color={theme.brand.strong}>
+            전체 일정
+          </AppText>
+          <Ionicons
+            name="chevron-forward"
+            size={13}
+            color={theme.brand.strong}
+          />
+        </TouchableOpacity>
+      </View>
+
+      {isLoading ? (
+        <ScheduleHeroSkeleton />
+      ) : error && allUpcoming.length === 0 ? (
+        <View className="items-start py-4">
+          <AppText variant="body14" color={theme.text.alternative}>
+            {error}
+          </AppText>
+          <View className="mt-3 w-28">
+            <Button
+              title="다시 시도"
+              variant="secondary"
+              loading={isRefetching}
+              onPress={() => void refetch()}
+            />
+          </View>
+        </View>
+      ) : heroItem ? (
+        <View>
+          <View className="flex-row items-baseline justify-between">
+            <View className="flex-row items-baseline gap-2.5">
               <AppText
-                variant="caption12"
-                color={theme.text.alternative}
-                className="mt-0.5"
+                variant="head32"
+                color={getDDayAccentColor(heroItem.status, theme)}
                 tabular
               >
-                {academicYear}학년도{semester ? ` ${semester}` : ''} · 종
-                아이콘으로 D-day 알림 등록
+                {heroItem.status.badgeText}
+              </AppText>
+              <AppText variant="caption12" color={theme.text.alternative}>
+                {heroItem.source === 'mine' ? '내 마감' : '학교 일정'}
               </AppText>
             </View>
-            <View
-              className="h-9 w-9 items-center justify-center rounded-xl"
-              style={{ backgroundColor: theme.brand.weak }}
+
+            <TouchableOpacity
+              onPress={() => void handleToggleReminder(heroItem)}
+              activeOpacity={pressOpacity.icon}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              className="h-9 w-9 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: heroHasReminder
+                  ? theme.brand.weak
+                  : 'transparent',
+              }}
+              accessibilityLabel={
+                heroHasReminder ? '리마인더 취소' : '리마인더 등록'
+              }
             >
               <Ionicons
-                name="calendar-outline"
+                name={
+                  heroHasReminder ? 'notifications' : 'notifications-outline'
+                }
                 size={19}
-                color={theme.brand.strong}
+                color={
+                  heroHasReminder ? theme.brand.normal : theme.text.alternative
+                }
               />
-            </View>
+            </TouchableOpacity>
           </View>
 
-          {/* 월별 필터 칩 */}
-          {availableMonths.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="mb-3.5"
-              contentContainerStyle={{ gap: 6 }}
+          <TouchableOpacity
+            onPress={() => router.navigate('/(tabs)/schedule')}
+            activeOpacity={pressOpacity.row}
+            className="mt-1"
+          >
+            <AppText
+              variant="head18"
+              color={theme.text.strong}
+              numberOfLines={2}
             >
-              <Chip
-                label={`다가오는 일정 (${upcomingCount})`}
-                tier="filter"
-                tabular
-                active={selectedMonth === 'upcoming'}
-                onPress={() => setSelectedMonth('upcoming')}
-              />
-              {availableMonths.map((month) => (
-                <Chip
-                  key={month}
-                  label={`${month}월`}
-                  tier="filter"
-                  tabular
-                  active={selectedMonth === month}
-                  onPress={() => setSelectedMonth(month)}
-                />
-              ))}
-            </ScrollView>
-          )}
+              {heroItem.title}
+            </AppText>
 
-          {/* 일정 리스트 */}
-          {isLoading ? (
-            <View className="items-center py-8">
-              <ActivityIndicator size="small" color={theme.brand.normal} />
-              <AppText
-                variant="caption12"
-                color={theme.text.alternative}
-                className="mt-2"
-              >
-                학사일정을 불러오는 중이에요...
-              </AppText>
-            </View>
-          ) : error ? (
-            <View
-              className="items-center rounded-xl px-4 py-6"
-              style={{ backgroundColor: theme.background.layer2 }}
+            <AppText
+              variant="body13"
+              color={theme.text.alternative}
+              className="mt-1.5"
+              tabular
             >
-              <AppText variant="body14" color={theme.text.alternative}>
-                {error}
-              </AppText>
-              <View className="mt-3 w-36">
-                <Button
-                  title="다시 시도"
-                  variant="secondary"
-                  onPress={() => void refetch()}
-                />
-              </View>
-            </View>
-          ) : displayedSchedules.length > 0 ? (
-            <View className="gap-2">
-              {displayedSchedules.map((plan) => {
-                const badgeColors = getToneColors(plan.dday.tone)
-                const hasReminder = Boolean(reminders[plan.reminderKey])
+              {heroItem.dateRangeText} · 다가오는 일정 {allUpcoming.length}건
+              {personalCount > 0 ? ` · 내 마감 ${personalCount}건` : ''}
+            </AppText>
+          </TouchableOpacity>
+
+          {secondaryItems.length > 0 && (
+            <View
+              className="mt-4"
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: theme.line.normal,
+              }}
+            >
+              {secondaryItems.map((item, idx) => {
+                const activeReminder = reminders[item.reminderKey]
+                const hasReminder = Boolean(
+                  activeReminder && activeReminder.triggerAt > Date.now()
+                )
+
                 return (
                   <View
-                    key={`${plan.id}-${plan.date}`}
-                    className="flex-row items-center justify-between px-3.5 py-3"
+                    key={item.id}
+                    className="flex-row items-center justify-between pt-3"
                     style={{
-                      backgroundColor: theme.background.layer2,
-                      borderRadius: radius.sm,
-                      borderWidth: 1,
-                      borderColor: hasReminder
-                        ? theme.brand.normal
-                        : theme.line.neutral,
+                      paddingBottom: idx === secondaryItems.length - 1 ? 0 : 12,
+                      borderBottomWidth:
+                        idx === secondaryItems.length - 1 ? 0 : 1,
+                      borderBottomColor: theme.line.normal,
                     }}
                   >
-                    <View className="flex-1 pr-3">
+                    <TouchableOpacity
+                      onPress={() => router.navigate('/(tabs)/schedule')}
+                      activeOpacity={pressOpacity.row}
+                      className="flex-1 pr-3"
+                    >
                       <AppText
-                        variant="body14SemiBold"
-                        color={
-                          plan.dday.isUpcoming
-                            ? theme.text.strong
-                            : theme.text.alternative
-                        }
+                        variant="body14Bold"
+                        color={theme.text.strong}
                         numberOfLines={1}
                       >
-                        {plan.title}
+                        {item.title}
                       </AppText>
                       <AppText
                         variant="caption12"
@@ -274,161 +236,240 @@ export const UtilContent = () => {
                         className="mt-0.5"
                         tabular
                       >
-                        {plan.date}
+                        {item.dateRangeText} ·{' '}
+                        {item.source === 'mine' ? '내 마감' : '학교'}
                       </AppText>
-                    </View>
+                    </TouchableOpacity>
 
-                    <View className="flex-row items-center gap-2">
-                      <View
-                        className="rounded-full px-2.5 py-1"
-                        style={{ backgroundColor: badgeColors.bg }}
+                    <View className="flex-row items-center gap-2.5">
+                      <AppText
+                        variant="body13Bold"
+                        color={getDDayAccentColor(item.status, theme)}
+                        tabular
                       >
-                        <AppText
-                          variant="caption12Bold"
-                          color={badgeColors.text}
-                          tabular
-                        >
-                          {plan.dday.text}
-                        </AppText>
-                      </View>
+                        {item.status.badgeText}
+                      </AppText>
 
-                      {plan.dday.isUpcoming && (
-                        <TouchableOpacity
-                          onPress={() => void handleToggleReminder(plan)}
-                          activeOpacity={pressOpacity.icon}
-                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-                          className="h-8 w-8 items-center justify-center rounded-full"
-                          style={{
-                            backgroundColor: hasReminder
-                              ? theme.brand.weak
-                              : theme.background.layer1,
-                            borderWidth: 1,
-                            borderColor: hasReminder
-                              ? theme.brand.normal
-                              : theme.line.normal,
-                          }}
-                          accessibilityLabel={
-                            hasReminder ? '리마인더 취소' : '리마인더 등록'
+                      <TouchableOpacity
+                        onPress={() => void handleToggleReminder(item)}
+                        activeOpacity={pressOpacity.icon}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+                        accessibilityLabel={
+                          hasReminder ? '리마인더 취소' : '리마인더 등록'
+                        }
+                      >
+                        <Ionicons
+                          name={
+                            hasReminder
+                              ? 'notifications'
+                              : 'notifications-outline'
                           }
-                        >
-                          <Ionicons
-                            name={
-                              hasReminder
-                                ? 'notifications'
-                                : 'notifications-outline'
-                            }
-                            size={15}
-                            color={
-                              hasReminder
-                                ? theme.brand.normal
-                                : theme.text.alternative
-                            }
-                          />
-                        </TouchableOpacity>
-                      )}
+                          size={16}
+                          color={
+                            hasReminder
+                              ? theme.brand.normal
+                              : theme.text.disable
+                          }
+                        />
+                      </TouchableOpacity>
                     </View>
                   </View>
                 )
               })}
-
-              {selectedMonth === 'upcoming' && upcomingCount > 5 && (
-                <TouchableOpacity
-                  activeOpacity={pressOpacity.row}
-                  onPress={() => setExpandedAll((prev) => !prev)}
-                  className="mt-1 items-center py-2"
-                >
-                  <AppText variant="body13SemiBold" color={theme.brand.strong}>
-                    {expandedAll
-                      ? '간단히 보기'
-                      : `다가오는 일정 ${upcomingCount - 5}개 더 보기`}
-                  </AppText>
-                </TouchableOpacity>
-              )}
-            </View>
-          ) : (
-            <View
-              className="items-center rounded-xl px-4 py-6"
-              style={{ backgroundColor: theme.background.layer2 }}
-            >
-              <AppText variant="body14" color={theme.text.alternative}>
-                {selectedMonth === 'upcoming'
-                  ? '다가오는 학사일정이 없어요'
-                  : `${selectedMonth}월에 등록된 일정이 없어요`}
-              </AppText>
             </View>
           )}
-
-          <TouchableOpacity
-            activeOpacity={pressOpacity.button}
-            onPress={() =>
-              openUrl(academicScheduleUrl, { title: '동의대 전체 학사일정' })
-            }
-            className="mt-3.5 flex-row items-center justify-center gap-1.5 py-3"
-            style={{
-              borderRadius: radius.sm,
-              backgroundColor: theme.background.layer2,
-              borderWidth: 1,
-              borderColor: theme.line.normal,
-            }}
+        </View>
+      ) : (
+        <TouchableOpacity
+          onPress={() => router.navigate('/(tabs)/schedule')}
+          activeOpacity={pressOpacity.row}
+          className="py-4"
+        >
+          <AppText variant="head24" color={theme.text.strong}>
+            예정된 일정 없음
+          </AppText>
+          <AppText
+            variant="body13"
+            color={theme.text.alternative}
+            className="mt-1"
           >
-            <AppText variant="body14SemiBold" color={theme.text.strong}>
-              학교 홈페이지 전체 학사일정 보기
+            일정 탭에서 과제나 장학 마감일을 직접 추가해 보세요
+          </AppText>
+        </TouchableOpacity>
+      )}
+    </View>
+  )
+
+  const campusShortcutsSection = (
+    <View>
+      <View className="mb-3.5 flex-row items-baseline justify-between">
+        <AppText variant="head18" color={theme.text.strong}>
+          캠퍼스 바로가기
+        </AppText>
+        <AppText variant="caption12" color={theme.text.alternative}>
+          교내 서비스
+        </AppText>
+      </View>
+
+      <View className="flex-row flex-wrap justify-between gap-y-2.5">
+        {quickItem.map((item) => (
+          <TouchableOpacity
+            key={item.id}
+            activeOpacity={pressOpacity.card}
+            className="w-[31.5%] items-center gap-2 px-2 py-3.5"
+            style={{
+              backgroundColor: theme.background.layer2,
+              borderRadius: radius.md,
+            }}
+            onPress={() => openUrl(item.link, { title: item.title })}
+          >
+            <View className="h-11 w-11 items-center justify-center">
+              <Image
+                source={item.icon}
+                style={{ width: 44, height: 44 }}
+                resizeMode="contain"
+              />
+            </View>
+            <AppText
+              variant="body13"
+              color={theme.text.strong}
+              className="text-center"
+              numberOfLines={1}
+            >
+              {item.title}
+            </AppText>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  )
+
+  const latestNoticesSection =
+    latestNotices.length > 0 ? (
+      <View>
+        <View className="mb-2 flex-row items-baseline justify-between">
+          <AppText variant="head18" color={theme.text.strong}>
+            방금 올라온 공지
+          </AppText>
+          <TouchableOpacity
+            onPress={() => router.navigate('/(tabs)/notices')}
+            activeOpacity={pressOpacity.icon}
+            className="flex-row items-center gap-0.5 py-0.5 pl-2"
+          >
+            <AppText variant="caption12Bold" color={theme.brand.strong}>
+              전체 보기
             </AppText>
             <Ionicons
-              name="open-outline"
-              size={15}
-              color={theme.text.alternative}
+              name="chevron-forward"
+              size={13}
+              color={theme.brand.strong}
             />
           </TouchableOpacity>
-        </Card>
+        </View>
 
-        {/* 빠른 바로가기 */}
-        <Card>
-          <View className="mb-3.5 flex-row items-center justify-between">
-            <AppText variant="head18" color={theme.text.strong}>
-              캠퍼스 바로가기
-            </AppText>
-            <AppText variant="caption12" color={theme.text.alternative}>
-              자주 쓰는 교내 서비스
-            </AppText>
-          </View>
-          <View className="flex-row flex-wrap justify-between gap-y-2.5">
-            {quickItem.map((item) => (
+        <View>
+          {latestNotices.map((notice) => {
+            const dateLabel = getRelativeOrFormattedDate(notice.saved_at)
+            const deptTone = getDepartmentTone(notice.department, theme)
+            return (
               <TouchableOpacity
-                key={item.id}
-                activeOpacity={pressOpacity.card}
-                className="w-[31.5%] items-center gap-2.5 px-2 py-3.5"
+                key={notice.content_hash}
+                activeOpacity={pressOpacity.row}
+                onPress={() => openNotice(notice, { trackAdOnClose: true })}
+                className="py-3.5"
                 style={{
-                  backgroundColor: theme.background.layer2,
-                  borderRadius: radius.md,
-                  borderWidth: 1,
-                  borderColor: theme.line.neutral,
+                  borderBottomWidth: 1,
+                  borderBottomColor: theme.line.neutral,
                 }}
-                onPress={() => openUrl(item.link, { title: item.title })}
               >
-                <View
-                  className="h-11 w-11 items-center justify-center rounded-full"
-                  style={{ backgroundColor: theme.brand.weak }}
-                >
-                  <MaterialIcons
-                    name={item.icon as keyof typeof MaterialIcons.glyphMap}
-                    size={22}
-                    color={theme.brand.strong}
-                  />
+                <View className="mb-1.5 flex-row items-center justify-between">
+                  <View
+                    className="max-w-[75%] rounded-full px-2.5 py-0.5"
+                    style={{ backgroundColor: deptTone.bg }}
+                  >
+                    <AppText
+                      variant="caption12"
+                      color={deptTone.text}
+                      numberOfLines={1}
+                    >
+                      {notice.department || '일반공지'}
+                    </AppText>
+                  </View>
+                  {dateLabel ? (
+                    <AppText
+                      variant="caption12"
+                      color={theme.text.disable}
+                      tabular
+                    >
+                      {dateLabel}
+                    </AppText>
+                  ) : null}
                 </View>
                 <AppText
-                  variant="body13Medium"
+                  variant="body15Bold"
                   color={theme.text.strong}
-                  className="text-center"
                   numberOfLines={1}
                 >
-                  {item.title}
+                  {notice.title}
                 </AppText>
               </TouchableOpacity>
-            ))}
-          </View>
-        </Card>
+            )
+          })}
+        </View>
       </View>
+    ) : null
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      style={{ backgroundColor: theme.background.canvas }}
+      contentContainerStyle={{
+        paddingTop: 18,
+        paddingBottom: LIQUID_TAB_BAR_CLEARANCE + 28,
+      }}
+      showsVerticalScrollIndicator
+      indicatorStyle={theme.isDark ? 'white' : 'black'}
+      scrollIndicatorInsets={{ bottom: LIQUID_TAB_BAR_CLEARANCE }}
+    >
+      {isDualPane ? (
+        <View
+          style={{
+            width: '100%',
+            maxWidth: dualMaxWidth,
+            alignSelf: 'center',
+            paddingHorizontal: horizontalPadding,
+            gap: 24,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'flex-start',
+              gap: 24,
+            }}
+          >
+            <View style={{ flex: 1.05, gap: 24 }}>
+              {heroScheduleSection}
+              {latestNoticesSection}
+            </View>
+
+            <View style={{ flex: 0.95 }}>{campusShortcutsSection}</View>
+          </View>
+
+          <CenterAdCard variant="compact" />
+        </View>
+      ) : (
+        <>
+          <View className="mb-6 px-5">{heroScheduleSection}</View>
+          <View className="px-5">{campusShortcutsSection}</View>
+          <View className="mt-6">
+            <CenterAdCard variant="compact" />
+          </View>
+          {latestNoticesSection && (
+            <View className="mt-6 px-5">{latestNoticesSection}</View>
+          )}
+        </>
+      )}
     </ScrollView>
   )
 }

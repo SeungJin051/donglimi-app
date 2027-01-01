@@ -12,15 +12,49 @@ import {
   Modal,
   Platform,
   Share,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import Toast from 'react-native-toast-message'
 import { WebView as RNWebView, type WebViewProps } from 'react-native-webview'
 import type {
   ShouldStartLoadRequest,
   WebViewNavigation,
 } from 'react-native-webview/lib/WebViewTypes'
+
+import { toastConfig } from '@/components/ui/CustomToast/CustomToast'
+import { AppText, Button, Chip } from '@/components/ui/primitives'
+import { useInternetStatus } from '@/hooks/useInternetStatus'
+import { useReminderStore } from '@/store/reminderStore'
+import { useScheduleStore } from '@/store/scheduleStore'
+import { useScrapStore } from '@/store/scrapStore'
+import { fontFamily, pressOpacity, radius, useTheme } from '@/theme'
+import type { Notice } from '@/types/notice.type'
+import { extractDeadlineFromText, parseDateKey, toDateKey } from '@/utils/dDay'
+import {
+  cancelLocalReminder,
+  scheduleLocalReminder,
+} from '@/utils/localReminders'
+import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
+import {
+  devWarn,
+  getSafeHostname,
+  isAllowedExternalScheme,
+  isLibraryDomain,
+  sanitizeHttpUrl,
+  sanitizeUserText,
+} from '@/utils/security'
+import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
+
+function offsetDateKey(delta: number, baseKey?: string): string {
+  const base = baseKey ? (parseDateKey(baseKey) ?? new Date()) : new Date()
+  const d = new Date(base.getTime())
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + delta)
+  return toDateKey(d)
+}
 
 type WebViewHandle = {
   goBack: () => void
@@ -35,26 +69,6 @@ type SafeWebViewProps = WebViewProps & {
 const SafeWebView =
   RNWebView as unknown as React.ComponentType<SafeWebViewProps>
 
-import { AppText, Button } from '@/components/ui/primitives'
-import { useInternetStatus } from '@/hooks/useInternetStatus'
-import { useReminderStore } from '@/store/reminderStore'
-import { useScrapStore } from '@/store/scrapStore'
-import { pressOpacity, radius, useTheme } from '@/theme'
-import type { Notice } from '@/types/notice.type'
-import {
-  cancelLocalReminder,
-  scheduleLocalReminder,
-} from '@/utils/localReminders'
-import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
-import {
-  devWarn,
-  getSafeHostname,
-  isLibraryDomain,
-  isSafeExternalUrl,
-  sanitizeHttpUrl,
-} from '@/utils/security'
-import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
-
 interface InAppBrowserProps {
   visible: boolean
   url: string | null
@@ -63,14 +77,22 @@ interface InAppBrowserProps {
   onClose: () => void
 }
 
-const ORIGIN_WHITELIST = [
-  'https://*',
-  'http://*.deu.ac.kr/*',
-  'http://deu.ac.kr/*',
-]
+const ORIGIN_WHITELIST = ['https://*', 'http://lib.deu.ac.kr/*', 'about:blank']
 
 const INJECTED_SCROLL_JS = `
 (function() {
+  function postSnippet() {
+    try {
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        const bodyText = (document.body && document.body.innerText ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 1500);
+        if (bodyText) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pageText', text: bodyText }));
+        }
+      }
+    } catch (e) {}
+  }
+  setTimeout(postSnippet, 450);
+
   if (window.__donglimiScrollBound) return;
   window.__donglimiScrollBound = true;
   let ticking = false;
@@ -102,12 +124,20 @@ export default function InAppBrowser({
   const { isOnline } = useInternetStatus()
 
   const webViewRef = useRef<WebViewHandle>(null)
+  const isMutatingScrapRef = useRef(false)
   const [canGoBack, setCanGoBack] = useState(false)
   const [canGoForward, setCanGoForward] = useState(false)
+  const [currentUrl, setCurrentUrl] = useState<string | null>(url)
   const [pageTitle, setPageTitle] = useState(initialTitle ?? '')
   const [showActionSheet, setShowActionSheet] = useState(false)
   const [showReminderSheet, setShowReminderSheet] = useState(false)
+  const [showDeadlineSheet, setShowDeadlineSheet] = useState(false)
+  const [deadlineTitle, setDeadlineTitle] = useState('')
+  const [deadlineStart, setDeadlineStart] = useState(() => offsetDateKey(0))
+  const [deadlineEnd, setDeadlineEnd] = useState(() => offsetDateKey(7))
+  const [autoDetectedDeadline, setAutoDetectedDeadline] = useState(false)
   const [hasError, setHasError] = useState(false)
+  const pageBodySnippetRef = useRef('')
 
   const footerTranslateY = useRef(new Animated.Value(0)).current
   const lastScrollY = useRef(0)
@@ -119,22 +149,31 @@ export default function InAppBrowser({
   )
   const addScrap = useScrapStore((s) => s.addScrap)
   const removeScrap = useScrapStore((s) => s.removeScrap)
+  const addPersonalSchedule = useScheduleStore((s) => s.addSchedule)
 
   const reminderKey = notice ? `notice:${notice.content_hash}` : null
-  const activeReminder = useReminderStore((s) =>
-    reminderKey ? s.reminders[reminderKey] : undefined
-  )
+  const activeReminder = useReminderStore((s) => {
+    if (!reminderKey) return undefined
+    const item = s.reminders[reminderKey]
+    return item && item.triggerAt > Date.now() ? item : undefined
+  })
 
   useEffect(() => {
+    setCurrentUrl(url)
     setPageTitle(initialTitle ?? '')
     setHasError(false)
     setShowActionSheet(false)
     setShowReminderSheet(false)
+    setShowDeadlineSheet(false)
+    setAutoDetectedDeadline(false)
+    pageBodySnippetRef.current = ''
     lastScrollY.current = 0
     footerTranslateY.setValue(0)
   }, [url, initialTitle, visible, footerTranslateY])
 
-  const hostname = useMemo(() => getSafeHostname(url), [url])
+  const activeUrl = currentUrl || url
+  const hostname = useMemo(() => getSafeHostname(activeUrl), [activeUrl])
+  const isHttps = Boolean(activeUrl?.startsWith('https://'))
 
   const handleGoBack = useCallback(() => {
     if (canGoBack) webViewRef.current?.goBack()
@@ -150,19 +189,21 @@ export default function InAppBrowser({
   }, [])
 
   const handleCopyLink = useCallback(async () => {
-    if (!url) return
+    if (!activeUrl) return
     try {
-      await Clipboard.setStringAsync(url)
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+      await Clipboard.setStringAsync(activeUrl)
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+        () => {}
+      )
       showSuccessToast('링크를 복사했어요')
       setShowActionSheet(false)
     } catch {
       showInfoToast('링크 복사에 실패했어요')
     }
-  }, [url])
+  }, [activeUrl])
 
   const handleOpenInBrowser = useCallback(async () => {
-    const safeUrl = sanitizeHttpUrl(url)
+    const safeUrl = sanitizeHttpUrl(activeUrl)
     if (!safeUrl) return
     try {
       await WebBrowser.openBrowserAsync(safeUrl)
@@ -170,26 +211,27 @@ export default function InAppBrowser({
     } catch {
       showInfoToast('외부 브라우저를 열 수 없어요')
     }
-  }, [url])
+  }, [activeUrl])
 
   const handleShare = useCallback(async () => {
-    if (!url) return
+    if (!activeUrl) return
     const displayTitle = pageTitle || initialTitle || '동의대 공지사항'
     try {
       await Share.share(
         Platform.OS === 'android'
-          ? { message: `${displayTitle}\n${url}`, title: displayTitle }
-          : { title: displayTitle, message: displayTitle, url }
+          ? { message: `${displayTitle}\n${activeUrl}`, title: displayTitle }
+          : { title: displayTitle, message: displayTitle, url: activeUrl }
       )
       setShowActionSheet(false)
     } catch {
       // user dismissed
     }
-  }, [url, pageTitle, initialTitle])
+  }, [activeUrl, pageTitle, initialTitle])
 
   const handleToggleScrap = useCallback(async () => {
-    if (!notice) return
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+    if (!notice || isMutatingScrapRef.current) return
+    isMutatingScrapRef.current = true
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {})
     const removing = isScraped
 
     if (removing) {
@@ -219,7 +261,9 @@ export default function InAppBrowser({
       } else {
         removeScrap({ notice })
       }
-      showInfoToast('스크랩을 변경하지 못했어요', '잠시 후 다시 시도해주세요.')
+      showInfoToast('스크랩을 변경하지 못했어요', '잠시 후 다시 시도해 주세요.')
+    } finally {
+      isMutatingScrapRef.current = false
     }
   }, [notice, isScraped, addScrap, removeScrap, isOnline])
 
@@ -230,22 +274,38 @@ export default function InAppBrowser({
       if (hoursFromNow >= 24) {
         triggerDate.setHours(9, 0, 0, 0)
       }
-      const created = await scheduleLocalReminder({
+      const result = await scheduleLocalReminder({
         key: reminderKey,
-        title: '동리미 공지 리마인더',
+        title: '다시 볼 공지가 있어요',
         body: notice.title,
         triggerDate,
         type: 'notice',
         link: notice.link,
       })
       setShowReminderSheet(false)
-      if (created) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+      if (result.ok) {
+        Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        ).catch(() => {})
         showSuccessToast(`${label}에 다시 알려드릴게요`)
-      } else {
+      } else if (result.reason === 'permission') {
         Alert.alert(
           '알림 권한 필요',
-          '기기 설정에서 알림 권한을 허용하면 리마인더를 받을 수 있어요.'
+          '기기 설정에서 알림 권한을 허용하면 리마인더를 받을 수 있어요.',
+          [
+            { text: '취소', style: 'cancel' },
+            {
+              text: '설정 열기',
+              onPress: () => {
+                Linking.openSettings().catch(() => {})
+              },
+            },
+          ]
+        )
+      } else {
+        showInfoToast(
+          '리마인더를 등록하지 못했어요',
+          '잠시 후 다시 시도해 주세요.'
         )
       }
     },
@@ -258,6 +318,59 @@ export default function InAppBrowser({
     setShowReminderSheet(false)
     showSuccessToast('리마인더를 취소했어요')
   }, [reminderKey])
+
+  const openDeadlineSheet = useCallback(() => {
+    const defaultTitle = sanitizeUserText(
+      notice?.title || pageTitle || initialTitle || '',
+      60
+    )
+    const detected =
+      extractDeadlineFromText(defaultTitle) ||
+      extractDeadlineFromText(pageBodySnippetRef.current)
+    setDeadlineTitle(defaultTitle)
+    if (detected) {
+      setDeadlineStart(detected.startDate)
+      setDeadlineEnd(detected.endDate)
+      setAutoDetectedDeadline(true)
+    } else {
+      setDeadlineStart(offsetDateKey(0))
+      setDeadlineEnd(offsetDateKey(7))
+      setAutoDetectedDeadline(false)
+    }
+    setShowActionSheet(false)
+    setShowDeadlineSheet(true)
+  }, [notice?.title, pageTitle, initialTitle])
+
+  const handleSaveDeadline = useCallback(() => {
+    const cleaned = sanitizeUserText(deadlineTitle, 60)
+    const s = parseDateKey(deadlineStart)
+    const e = parseDateKey(deadlineEnd)
+    if (!cleaned || !s || !e || e.getTime() < s.getTime()) {
+      showInfoToast('날짜를 확인해 주세요', '마감일은 시작일 이후여야 해요.')
+      return
+    }
+    addPersonalSchedule({
+      title: cleaned,
+      startDate: deadlineStart,
+      endDate: deadlineEnd,
+      noticeLink: activeUrl ?? notice?.link,
+    })
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+      () => {}
+    )
+    setShowDeadlineSheet(false)
+    showSuccessToast(
+      '내 마감 일정에 추가했어요',
+      '일정 탭 캘린더에서 바로 확인할 수 있어요.'
+    )
+  }, [
+    deadlineTitle,
+    deadlineStart,
+    deadlineEnd,
+    addPersonalSchedule,
+    activeUrl,
+    notice?.link,
+  ])
 
   const handleFileDownload = useCallback(
     ({ nativeEvent }: { nativeEvent: { downloadUrl: string } }) => {
@@ -280,10 +393,26 @@ export default function InAppBrowser({
     []
   )
 
+  const handleHttpError = useCallback(
+    (syntheticEvent: {
+      nativeEvent: { url?: string; statusCode?: number }
+    }) => {
+      const { url: errorUrl, statusCode } = syntheticEvent.nativeEvent
+      if (!statusCode || statusCode < 400) return
+      if (errorUrl && isLibraryDomain(errorUrl)) return
+      // 서브 리소스/iframe 404가 정상 로드된 메인 페이지를 가리지 않도록 메인 URL 오류만 처리
+      if (!errorUrl || errorUrl === activeUrl || errorUrl === url) {
+        setHasError(true)
+      }
+    },
+    [activeUrl, url]
+  )
+
   const handleShouldStartLoad = useCallback(
     (request: ShouldStartLoadRequest): boolean => {
       const { url: requestUrl } = request
       if (!requestUrl) return false
+      if (requestUrl === 'about:blank') return true
 
       // 도서관 도메인은 외부 브라우저로 전환
       if (isLibraryDomain(requestUrl)) {
@@ -295,17 +424,21 @@ export default function InAppBrowser({
         return false
       }
 
-      // 안전한 HTTP/HTTPS만 WebView 내 허용
-      if (
-        requestUrl.startsWith('https://') ||
-        (requestUrl.startsWith('http://') &&
-          sanitizeHttpUrl(requestUrl) === requestUrl)
-      ) {
+      // HTTPS만 WebView 내부 허용 (평문 HTTP는 HTTPS 승격 후 외부/재로딩 또는 차단)
+      if (requestUrl.startsWith('https://')) {
         return true
       }
 
-      // tel:, mailto: 등 허용된 외부 스킴만 핸드오프 (javascript:, file:, data: 차단)
-      if (isSafeExternalUrl(requestUrl)) {
+      if (requestUrl.startsWith('http://')) {
+        const upgraded = sanitizeHttpUrl(requestUrl)
+        if (upgraded && upgraded.startsWith('https://')) {
+          WebBrowser.openBrowserAsync(upgraded).catch(() => {})
+        }
+        return false
+      }
+
+      // tel:, mailto: 등 허용된 비-HTTP 외부 스킴만 핸드오프 (javascript:, file:, data: 차단)
+      if (isAllowedExternalScheme(requestUrl)) {
         Linking.canOpenURL(requestUrl)
           .then((supported) => {
             if (supported) Linking.openURL(requestUrl)
@@ -321,8 +454,16 @@ export default function InAppBrowser({
     (event: { nativeEvent: { data: string } }) => {
       try {
         const raw = event.nativeEvent.data
-        if (!raw || raw.length > 512) return
-        const data = JSON.parse(raw) as { type?: unknown; scrollY?: unknown }
+        if (!raw || raw.length > 4096) return
+        const data = JSON.parse(raw) as {
+          type?: unknown
+          scrollY?: unknown
+          text?: unknown
+        }
+        if (data.type === 'pageText' && typeof data.text === 'string') {
+          pageBodySnippetRef.current = data.text.slice(0, 1500)
+          return
+        }
         if (
           data.type === 'scroll' &&
           typeof data.scrollY === 'number' &&
@@ -354,13 +495,39 @@ export default function InAppBrowser({
     [footerTranslateY]
   )
 
+  const handleModalRequestClose = useCallback(() => {
+    if (showActionSheet) {
+      setShowActionSheet(false)
+      return
+    }
+    if (showReminderSheet) {
+      setShowReminderSheet(false)
+      return
+    }
+    if (showDeadlineSheet) {
+      setShowDeadlineSheet(false)
+      return
+    }
+    if (canGoBack) {
+      webViewRef.current?.goBack()
+      return
+    }
+    onClose()
+  }, [
+    showActionSheet,
+    showReminderSheet,
+    showDeadlineSheet,
+    canGoBack,
+    onClose,
+  ])
+
   if (!url) return null
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleModalRequestClose}
       presentationStyle="fullScreen"
       statusBarTranslucent={false}
     >
@@ -394,7 +561,7 @@ export default function InAppBrowser({
             </AppText>
             <View className="mt-0.5 flex-row items-center gap-1">
               <Ionicons
-                name="lock-closed"
+                name={isHttps ? 'lock-closed' : 'globe-outline'}
                 size={11}
                 color={theme.text.alternative}
               />
@@ -411,6 +578,18 @@ export default function InAppBrowser({
           <View className="flex-row items-center gap-1">
             {notice && (
               <>
+                <TouchableOpacity
+                  onPress={openDeadlineSheet}
+                  activeOpacity={pressOpacity.icon}
+                  className="h-9 w-9 items-center justify-center rounded-full"
+                  accessibilityLabel="내 마감 일정에 추가"
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={19}
+                    color={theme.text.neutral}
+                  />
+                </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => setShowReminderSheet(true)}
                   activeOpacity={pressOpacity.icon}
@@ -511,6 +690,7 @@ export default function InAppBrowser({
               ref={webViewRef}
               source={{ uri: url }}
               style={{ flex: 1, backgroundColor: theme.background.layer1 }}
+              contentInset={{ bottom: 64 }}
               javaScriptEnabled
               domStorageEnabled
               allowFileAccess={false}
@@ -523,9 +703,16 @@ export default function InAppBrowser({
                 setCanGoBack(navState.canGoBack)
                 setCanGoForward(navState.canGoForward)
                 if (navState.title) setPageTitle(navState.title)
+                if (
+                  navState.url &&
+                  (navState.url.startsWith('https://') ||
+                    navState.url.startsWith('http://'))
+                ) {
+                  setCurrentUrl(navState.url)
+                }
               }}
               onError={handleError}
-              onHttpError={handleError}
+              onHttpError={handleHttpError}
               onMessage={handleMessage}
               injectedJavaScript={INJECTED_SCROLL_JS}
               startInLoadingState
@@ -650,6 +837,11 @@ export default function InAppBrowser({
                   </View>
 
                   {[
+                    {
+                      icon: 'calendar-outline' as const,
+                      label: '내 마감 일정에 추가',
+                      onPress: openDeadlineSheet,
+                    },
                     {
                       icon: 'share-outline' as const,
                       label: '공유하기',
@@ -791,6 +983,219 @@ export default function InAppBrowser({
             </TouchableOpacity>
           </View>
         )}
+        {/* 공지 → 내 마감 일정 등록 시트 */}
+        {showDeadlineSheet && (
+          <View className="absolute inset-0 z-50">
+            <TouchableOpacity
+              className="flex-1 justify-end"
+              activeOpacity={1}
+              style={{ backgroundColor: theme.background.overlay }}
+              onPress={() => setShowDeadlineSheet(false)}
+            >
+              <TouchableOpacity
+                activeOpacity={1}
+                onPress={(e) => e.stopPropagation()}
+              >
+                <View
+                  style={{
+                    backgroundColor: theme.background.layer1,
+                    borderTopLeftRadius: radius.lg,
+                    borderTopRightRadius: radius.lg,
+                    paddingBottom: insets.bottom + 20,
+                  }}
+                  className="gap-4 px-5 pt-3"
+                >
+                  <View className="items-center">
+                    <View
+                      className="h-1 w-10 rounded-full"
+                      style={{ backgroundColor: theme.line.strong }}
+                    />
+                  </View>
+
+                  <View>
+                    <AppText variant="head18" color={theme.text.strong}>
+                      내 마감 일정에 추가
+                    </AppText>
+                    <AppText
+                      variant="caption12"
+                      color={theme.text.alternative}
+                      className="mt-0.5"
+                    >
+                      일정 캘린더에서 원문 링크와 함께 관리할 수 있어요
+                    </AppText>
+                    {autoDetectedDeadline && (
+                      <View
+                        className="mt-2 flex-row items-center gap-1 self-start rounded-full px-2.5 py-1"
+                        style={{ backgroundColor: theme.brand.weak }}
+                      >
+                        <Ionicons
+                          name="sparkles"
+                          size={12}
+                          color={theme.brand.normal}
+                        />
+                        <AppText
+                          variant="caption12Bold"
+                          color={theme.brand.strong}
+                        >
+                          공지에서 마감일을 자동 감지했어요
+                        </AppText>
+                      </View>
+                    )}
+                  </View>
+
+                  <TextInput
+                    value={deadlineTitle}
+                    onChangeText={setDeadlineTitle}
+                    maxLength={60}
+                    placeholder="일정 제목"
+                    placeholderTextColor={theme.text.alternative}
+                    style={{
+                      backgroundColor: theme.background.layer2,
+                      borderWidth: 1,
+                      borderColor: theme.line.strong,
+                      borderRadius: radius.sm,
+                      paddingHorizontal: 14,
+                      height: 44,
+                      color: theme.text.strong,
+                      fontFamily: fontFamily.medium,
+                      fontSize: 14,
+                    }}
+                  />
+
+                  <View className="gap-2.5">
+                    <View className="flex-row items-center justify-between">
+                      <AppText variant="body13Bold" color={theme.text.strong}>
+                        시작일
+                      </AppText>
+                      <View className="flex-row items-center gap-1.5">
+                        <TouchableOpacity
+                          onPress={() =>
+                            setDeadlineStart(offsetDateKey(-1, deadlineStart))
+                          }
+                          className="h-8 w-8 items-center justify-center rounded-lg"
+                          style={{ backgroundColor: theme.background.layer2 }}
+                        >
+                          <Ionicons
+                            name="remove"
+                            size={16}
+                            color={theme.text.strong}
+                          />
+                        </TouchableOpacity>
+                        <AppText
+                          variant="body14SemiBold"
+                          color={theme.text.strong}
+                          tabular
+                          className="mx-1"
+                        >
+                          {deadlineStart}
+                        </AppText>
+                        <TouchableOpacity
+                          onPress={() => {
+                            const next = offsetDateKey(1, deadlineStart)
+                            setDeadlineStart(next)
+                            if (deadlineEnd < next) setDeadlineEnd(next)
+                          }}
+                          className="h-8 w-8 items-center justify-center rounded-lg"
+                          style={{ backgroundColor: theme.background.layer2 }}
+                        >
+                          <Ionicons
+                            name="add"
+                            size={16}
+                            color={theme.text.strong}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View className="flex-row items-center justify-between">
+                      <AppText variant="body13Bold" color={theme.text.strong}>
+                        마감일
+                      </AppText>
+                      <View className="flex-row items-center gap-1.5">
+                        <TouchableOpacity
+                          onPress={() => {
+                            const prev = offsetDateKey(-1, deadlineEnd)
+                            if (prev >= deadlineStart) setDeadlineEnd(prev)
+                          }}
+                          className="h-8 w-8 items-center justify-center rounded-lg"
+                          style={{ backgroundColor: theme.background.layer2 }}
+                        >
+                          <Ionicons
+                            name="remove"
+                            size={16}
+                            color={theme.text.strong}
+                          />
+                        </TouchableOpacity>
+                        <AppText
+                          variant="body14SemiBold"
+                          color={theme.status.urgent.text}
+                          tabular
+                          className="mx-1"
+                        >
+                          {deadlineEnd}
+                        </AppText>
+                        <TouchableOpacity
+                          onPress={() =>
+                            setDeadlineEnd(offsetDateKey(1, deadlineEnd))
+                          }
+                          className="h-8 w-8 items-center justify-center rounded-lg"
+                          style={{ backgroundColor: theme.background.layer2 }}
+                        >
+                          <Ionicons
+                            name="add"
+                            size={16}
+                            color={theme.text.strong}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View className="flex-row flex-wrap gap-1.5">
+                      <Chip
+                        label="오늘 마감"
+                        tier="badge"
+                        onPress={() => setDeadlineEnd(deadlineStart)}
+                      />
+                      <Chip
+                        label="+3일"
+                        tier="badge"
+                        onPress={() =>
+                          setDeadlineEnd(offsetDateKey(3, deadlineStart))
+                        }
+                      />
+                      <Chip
+                        label="+7일"
+                        tier="badge"
+                        onPress={() =>
+                          setDeadlineEnd(offsetDateKey(7, deadlineStart))
+                        }
+                      />
+                      <Chip
+                        label="+14일"
+                        tier="badge"
+                        onPress={() =>
+                          setDeadlineEnd(offsetDateKey(14, deadlineStart))
+                        }
+                      />
+                    </View>
+                  </View>
+
+                  <Button
+                    title="내 마감에 저장하기"
+                    disabled={!deadlineTitle.trim()}
+                    onPress={handleSaveDeadline}
+                  />
+                </View>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* 모달 최상위 Toast 컨테이너 (루트 Toast는 Modal 뒤에 가려지므로 내부에 별도 배치) */}
+        <Toast
+          config={toastConfig}
+          bottomOffset={Math.max(insets.bottom, 12) + 70}
+        />
       </View>
     </Modal>
   )

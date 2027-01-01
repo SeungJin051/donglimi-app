@@ -1,8 +1,10 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Text,
   TouchableOpacity,
   View,
@@ -22,6 +24,7 @@ import {
   useTheme,
   type TypographyVariant,
 } from '@/theme'
+import { hapticSelection } from '@/utils/haptics'
 
 // ---------------------------------------------------------------------------
 // AppText
@@ -190,6 +193,7 @@ export interface ChipProps {
   bgColor?: string
   textColor?: string
   borderColor?: string
+  dotColor?: string
   leftIcon?: keyof typeof Ionicons.glyphMap
   tabular?: boolean
   style?: StyleProp<ViewStyle>
@@ -204,6 +208,7 @@ export function Chip({
   bgColor,
   textColor,
   borderColor,
+  dotColor,
   leftIcon,
   tabular = false,
   style,
@@ -244,6 +249,12 @@ export function Chip({
         style,
       ]}
     >
+      {dotColor && (
+        <View
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: dotColor }}
+        />
+      )}
       {leftIcon && (
         <Ionicons
           name={leftIcon}
@@ -325,7 +336,10 @@ export function SegmentedControl<T extends string>({
           <TouchableOpacity
             key={opt.value}
             activeOpacity={pressOpacity.button}
-            onPress={() => onChange(opt.value)}
+            onPress={() => {
+              if (!isActive) hapticSelection()
+              onChange(opt.value)
+            }}
             className="flex-1 flex-row items-center justify-center gap-1.5"
             style={{
               borderRadius: radius.xs,
@@ -376,6 +390,7 @@ export interface StateViewProps {
   description?: string
   actionLabel?: string
   onAction?: () => void
+  actionLoading?: boolean
   tone?: 'neutral' | 'urgent' | 'brand'
 }
 
@@ -385,6 +400,7 @@ export function StateView({
   description,
   actionLabel,
   onAction,
+  actionLoading = false,
   tone = 'neutral',
 }: StateViewProps) {
   const { theme } = useTheme()
@@ -428,7 +444,12 @@ export function StateView({
       )}
       {actionLabel && onAction && (
         <View className="mt-5 w-full max-w-[220px]">
-          <Button title={actionLabel} variant="secondary" onPress={onAction} />
+          <Button
+            title={actionLabel}
+            variant="secondary"
+            loading={actionLoading}
+            onPress={onAction}
+          />
         </View>
       )}
     </View>
@@ -436,34 +457,92 @@ export function StateView({
 }
 
 // ---------------------------------------------------------------------------
-// SkeletonBlock
+// SkeletonBlock (Animated pulse shimmer — native driver)
 // ---------------------------------------------------------------------------
+function useSkeletonPulse() {
+  const opacity = useRef(new Animated.Value(0.45)).current
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(opacity, {
+          toValue: 0.45,
+          duration: 750,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    )
+    loop.start()
+    return () => loop.stop()
+  }, [opacity])
+
+  return opacity
+}
+
 export function SkeletonCard() {
   const { theme } = useTheme()
+  const opacity = useSkeletonPulse()
+
   return (
-    <Card className="mx-4 mb-3">
+    <Animated.View
+      className="px-5 py-4"
+      style={{
+        opacity,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.neutral,
+      }}
+    >
       <View
-        className="mb-3 h-5 w-24 rounded-full"
-        style={{ backgroundColor: theme.background.layer3 }}
+        className="mb-2.5 h-5 w-20 rounded-full"
+        style={{ backgroundColor: theme.background.layer2 }}
       />
       <View
         className="mb-2 h-4 w-full rounded"
-        style={{ backgroundColor: theme.background.layer3 }}
+        style={{ backgroundColor: theme.background.layer2 }}
       />
       <View
-        className="mb-3 h-4 w-3/4 rounded"
-        style={{ backgroundColor: theme.background.layer3 }}
+        className="mb-2.5 h-4 w-3/4 rounded"
+        style={{ backgroundColor: theme.background.layer2 }}
       />
       <View className="flex-row justify-between">
         <View
-          className="h-3.5 w-20 rounded"
-          style={{ backgroundColor: theme.background.layer3 }}
+          className="h-3 w-16 rounded"
+          style={{ backgroundColor: theme.background.layer2 }}
         />
         <View
-          className="h-3.5 w-14 rounded"
-          style={{ backgroundColor: theme.background.layer3 }}
+          className="h-3 w-10 rounded"
+          style={{ backgroundColor: theme.background.layer2 }}
         />
       </View>
-    </Card>
+    </Animated.View>
+  )
+}
+
+export function ScheduleHeroSkeleton() {
+  const { theme } = useTheme()
+  const opacity = useSkeletonPulse()
+
+  return (
+    <Animated.View style={{ opacity }} className="gap-3 py-2">
+      <View
+        className="h-9 w-28 rounded-lg"
+        style={{ backgroundColor: theme.background.layer3 }}
+      />
+      <View
+        className="h-5 w-48 rounded"
+        style={{ backgroundColor: theme.background.layer3 }}
+      />
+      <View
+        className="h-3.5 w-40 rounded"
+        style={{ backgroundColor: theme.background.layer3 }}
+      />
+    </Animated.View>
   )
 }
