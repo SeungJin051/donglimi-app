@@ -27,7 +27,11 @@ export const useNotificationStore = create<NotificationStore>()(
       ...initialState,
       setNotificationSettings: (settings) => set(settings),
       setSelectedCollege: (college) =>
-        set({ selectedCollege: college, selectedDepartment: null }),
+        set((state) =>
+          state.selectedCollege === college
+            ? state
+            : { selectedCollege: college, selectedDepartment: null }
+        ),
       setSelectedDepartment: (department) =>
         set({ selectedDepartment: department }),
       toggleKeyword: (keyword) =>

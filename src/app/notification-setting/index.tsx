@@ -13,11 +13,14 @@ import { TagList } from '@/components/ui/TagList/TagList'
 import { NOTIFICATION_KEYWORDS } from '@/constants/keyword'
 import { useNetworkGuard } from '@/hooks/useNetworkGuard'
 import { useNotificationSettings } from '@/hooks/useNotificationSettings'
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { pressOpacity, radius, useTheme } from '@/theme'
+import { showInfoToast } from '@/utils/toastUtils'
 
 export default function NotificationSettingScreen() {
   const { theme } = useTheme()
   const { ensureOnline } = useNetworkGuard()
+  const { isTabletOrFoldable, readingMaxWidth } = useResponsiveLayout()
 
   const {
     selectedKeywords,
@@ -54,14 +57,22 @@ export default function NotificationSettingScreen() {
   )
 
   const openKeywordSheet = useCallback(() => {
+    if (!notificationEnabled) {
+      showInfoToast('먼저 푸시 알림 받기를 켜 주세요')
+      return
+    }
     if (!ensureOnline()) return
     keywordSheetRef.current?.present()
-  }, [ensureOnline])
+  }, [notificationEnabled, ensureOnline])
 
   const openDepartmentSheet = useCallback(() => {
+    if (!notificationEnabled) {
+      showInfoToast('먼저 푸시 알림 받기를 켜 주세요')
+      return
+    }
     if (!ensureOnline()) return
     departmentSheetRef.current?.present()
-  }, [ensureOnline])
+  }, [notificationEnabled, ensureOnline])
 
   const onToggle = useCallback(
     (value: boolean) => {
@@ -69,6 +80,22 @@ export default function NotificationSettingScreen() {
       void handleNotificationToggle(value)
     },
     [ensureOnline, handleNotificationToggle]
+  )
+
+  const onKeywordRemove = useCallback(
+    (keywordKey: string) => {
+      if (!ensureOnline()) return
+      handleKeywordRemove(keywordKey)
+    },
+    [ensureOnline, handleKeywordRemove]
+  )
+
+  const onDepartmentRemove = useCallback(
+    (departmentName: string) => {
+      if (!ensureOnline()) return
+      handleDepartmentRemove(departmentName)
+    },
+    [ensureOnline, handleDepartmentRemove]
   )
 
   return (
@@ -79,8 +106,16 @@ export default function NotificationSettingScreen() {
       <NotificationSettingHeader title="알림 구독 설정" />
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 40 }}
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          padding: 16,
+          gap: 14,
+          paddingBottom: 40,
+          width: '100%',
+          maxWidth: isTabletOrFoldable ? readingMaxWidth : undefined,
+          alignSelf: 'center',
+        }}
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.isDark ? 'white' : 'black'}
       >
         {/* 안내 배너 */}
         <View
@@ -103,8 +138,8 @@ export default function NotificationSettingScreen() {
             color={theme.brand.strong}
             className="flex-1"
           >
-            선택한 학과와 맞춤 키워드에 해당하는 새 학교 공지가 올라오면 푸시
-            알림으로 바로 알려드려요.
+            선택한 학과와 실시간 푸시 키워드에 해당하는 새 학교 공지가 올라오면
+            푸시 알림으로 바로 알려드려요.
           </AppText>
         </View>
 
@@ -149,12 +184,11 @@ export default function NotificationSettingScreen() {
                 color={theme.brand.normal}
               />
               <AppText variant="body16Bold" color={theme.text.strong}>
-                맞춤 키워드 알림
+                실시간 푸시 키워드
               </AppText>
             </View>
             <TouchableOpacity
               onPress={openKeywordSheet}
-              disabled={!notificationEnabled}
               activeOpacity={pressOpacity.icon}
               className="rounded-lg px-2.5 py-1"
               style={{ backgroundColor: theme.brand.weak }}
@@ -166,7 +200,7 @@ export default function NotificationSettingScreen() {
           </View>
           <TagList
             tags={keywordTags}
-            onRemove={notificationEnabled ? handleKeywordRemove : undefined}
+            onRemove={notificationEnabled ? onKeywordRemove : undefined}
             emptyText="아직 선택한 키워드가 없어요. 편집 버튼을 눌러 추가해 보세요."
           />
         </Card>
@@ -190,7 +224,6 @@ export default function NotificationSettingScreen() {
             </View>
             <TouchableOpacity
               onPress={openDepartmentSheet}
-              disabled={!notificationEnabled}
               activeOpacity={pressOpacity.icon}
               className="rounded-lg px-2.5 py-1"
               style={{ backgroundColor: theme.brand.weak }}
@@ -202,7 +235,7 @@ export default function NotificationSettingScreen() {
           </View>
           <TagList
             tags={departmentTags}
-            onRemove={notificationEnabled ? handleDepartmentRemove : undefined}
+            onRemove={notificationEnabled ? onDepartmentRemove : undefined}
             emptyText="선택된 학과가 없어요. 내 학과를 선택하면 학과 공지를 놓치지 않아요."
           />
         </Card>
@@ -213,6 +246,7 @@ export default function NotificationSettingScreen() {
         ref={keywordSheetRef}
         index={0}
         snapPoints={snapPoints}
+        enableDynamicSizing={false}
         backdropComponent={BottomSheetBackdropComponent}
         enablePanDownToClose
         backgroundStyle={{ backgroundColor: theme.background.layer1 }}
@@ -230,6 +264,7 @@ export default function NotificationSettingScreen() {
         ref={departmentSheetRef}
         index={0}
         snapPoints={snapPoints}
+        enableDynamicSizing={false}
         backdropComponent={BottomSheetBackdropComponent}
         enablePanDownToClose
         backgroundStyle={{ backgroundColor: theme.background.layer1 }}

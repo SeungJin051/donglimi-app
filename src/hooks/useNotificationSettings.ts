@@ -35,6 +35,8 @@ export function useNotificationSettings() {
 
   const [pushToken, setPushToken] = useState<string | null>(null)
   const hasUserMutatedRef = useRef(false)
+  const pendingSyncRef = useRef(false)
+  const saveSettingsRef = useRef<() => Promise<void>>(async () => {})
 
   useEffect(() => {
     let mounted = true
@@ -116,10 +118,16 @@ export function useNotificationSettings() {
     ]
   )
 
+  useEffect(() => {
+    saveSettingsRef.current = () => saveSettingsToFirestore()
+  }, [saveSettingsToFirestore])
+
   // 사용자가 실제로 설정을 변경한 경우에만 600ms 디바운스로 Firestore 동기화
   useEffect(() => {
     if (!hasUserMutatedRef.current) return
+    pendingSyncRef.current = true
     const timer = setTimeout(() => {
+      pendingSyncRef.current = false
       void saveSettingsToFirestore()
     }, 600)
     return () => clearTimeout(timer)
@@ -129,6 +137,16 @@ export function useNotificationSettings() {
     selectedDepartment,
     saveSettingsToFirestore,
   ])
+
+  // 600ms 이내 화면을 벗어나도 미저장 변경사항을 즉시 Firestore에 플러시
+  useEffect(() => {
+    return () => {
+      if (pendingSyncRef.current) {
+        pendingSyncRef.current = false
+        void saveSettingsRef.current()
+      }
+    }
+  }, [])
 
   const handleKeywordUpdate = useCallback(
     (newSelectedKeywords: SelectedKeywords) => {

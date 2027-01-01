@@ -78,6 +78,8 @@ export function useFetchNotification(
   const tokenRef = useRef<string | null>(null)
   const unsubRef = useRef<Unsubscribe | null>(null)
   const lastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null)
+  const paginatedTailRef = useRef<PushNotificationItem[]>([])
+  const hasPaginatedRef = useRef<boolean>(false)
 
   const fetchToken = useCallback(async (): Promise<string | null> => {
     const token = await getPushToken()
@@ -129,16 +131,19 @@ export function useFetchNotification(
                 ...(d.data() as Omit<PushNotificationDoc, 'id'>),
               })
             )
-            // 페이지네이션으로 추가 로드된 하위 항목이 사라지지 않도록 병합
-            setItems((prev) => {
-              const firstIds = new Set(firstPage.map((x) => x.id))
-              const tail = prev.filter((x) => !firstIds.has(x.id))
-              return [...firstPage, ...tail]
-            })
+            // 페이지네이션으로 추가 로드된 하위 항목만 유지 (삭제된 1페이지 항목 부활 방지)
+            const firstIds = new Set(firstPage.map((x) => x.id))
+            const tail = paginatedTailRef.current.filter(
+              (x) => !firstIds.has(x.id)
+            )
+            paginatedTailRef.current = tail
+            setItems([...firstPage, ...tail])
             if (!lastDocRef.current && ss.docs.length > 0) {
               lastDocRef.current = ss.docs[ss.docs.length - 1]
             }
-            setHasMore(ss.docs.length === pageSize)
+            if (!hasPaginatedRef.current) {
+              setHasMore(ss.docs.length === pageSize)
+            }
 
             const last = ss.docs[ss.docs.length - 1]
             const lastCreatedAt =
@@ -219,9 +224,16 @@ export function useFetchNotification(
         toItem({ id: d.id, ...(d.data() as Omit<PushNotificationDoc, 'id'>) })
       )
 
+      hasPaginatedRef.current = true
       setItems((prev) => {
         const seen = new Set(prev.map((x) => x.id))
         const uniqueNext = data.filter((x) => !seen.has(x.id))
+        if (uniqueNext.length > 0) {
+          paginatedTailRef.current = [
+            ...paginatedTailRef.current,
+            ...uniqueNext,
+          ]
+        }
         return [...prev, ...uniqueNext]
       })
       lastDocRef.current =
@@ -240,6 +252,8 @@ export function useFetchNotification(
         lastCreatedAt,
         lastId: last?.id ?? cacheState.scopes[scope].cursor.lastId ?? null,
       })
+    } catch (e) {
+      devWarn('[useFetchNotification] loadMore error:', e)
     } finally {
       setLoadingMore(false)
     }
@@ -247,6 +261,8 @@ export function useFetchNotification(
 
   useEffect(() => {
     lastDocRef.current = null
+    paginatedTailRef.current = []
+    hasPaginatedRef.current = false
     load()
     return () => {
       unsubRef.current?.()
@@ -292,6 +308,9 @@ export function useFetchNotification(
     setItems((prev) =>
       filterUnread ? [] : prev.map((x) => ({ ...x, read: true }))
     )
+    paginatedTailRef.current = filterUnread
+      ? []
+      : paginatedTailRef.current.map((x) => ({ ...x, read: true }))
     getCacheState().markAllReadInCache()
 
     try {
@@ -299,13 +318,17 @@ export function useFetchNotification(
       if (!token) return
 
       const firestoreDb = requireDb()
+      const notificationsRef = collection(
+        firestoreDb,
+        'device_tokens',
+        token,
+        'notifications'
+      )
+      const unreadSnapshot = await getDocs(
+        query(notificationsRef, where('is_read', '==', false))
+      )
       await Promise.all(
-        unreadItems.map((x) =>
-          updateDoc(
-            doc(firestoreDb, 'device_tokens', token, 'notifications', x.id),
-            { is_read: true }
-          )
-        )
+        unreadSnapshot.docs.map((d) => updateDoc(d.ref, { is_read: true }))
       )
     } catch (e) {
       devWarn('[useFetchNotification] markAllAsRead error', e)
@@ -329,6 +352,9 @@ export function useFetchNotification(
         )
         await deleteDoc(ref)
 
+        paginatedTailRef.current = paginatedTailRef.current.filter(
+          (x) => x.id !== id
+        )
         setItems((prev) => prev.filter((x) => x.id !== id))
         getCacheState().removeItem('all', id)
         getCacheState().removeItem('unread', id)
@@ -360,9 +386,12 @@ export function useFetchNotification(
       const snapshot = await getDocs(q)
       await Promise.all(snapshot.docs.map((d) => deleteDoc(d.ref)))
 
+      paginatedTailRef.current = []
       if (filterUnread) {
+        const deletedIds = new Set(snapshot.docs.map((d) => d.id))
         setItems([])
         getCacheState().clearScope('unread')
+        deletedIds.forEach((id) => getCacheState().removeItem('all', id))
       } else {
         setItems([])
         getCacheState().clearScope('all')

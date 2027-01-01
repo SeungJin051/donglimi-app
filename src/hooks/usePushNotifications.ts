@@ -20,8 +20,8 @@ export function usePushNotifications() {
     try {
       if (!Device.isDevice) {
         Alert.alert(
-          '실기기 필요',
-          '푸시 권한 요청은 시뮬레이터에서 동작하지 않아요. 실제 기기에서 시도해주세요.'
+          '실제 기기에서 설정할 수 있어요',
+          '푸시 알림 권한은 시뮬레이터에서 동작하지 않아요. 실제 기기에서 설정해 주세요.'
         )
         return false
       }
@@ -36,8 +36,8 @@ export function usePushNotifications() {
 
       if (finalStatus !== 'granted') {
         Alert.alert(
-          '알림 권한 필요',
-          '설정에서 알림 권한을 허용해야 알림을 받을 수 있어요.',
+          '알림 권한이 필요해요',
+          '기기 설정에서 알림 권한을 허용하면 새 공지와 마감 리마인더를 받을 수 있어요.',
           [
             { text: '취소', style: 'cancel' },
             {
@@ -61,7 +61,10 @@ export function usePushNotifications() {
 
       return true
     } catch {
-      Alert.alert('오류', '푸시 권한 요청 중 문제가 발생했어요.')
+      Alert.alert(
+        '알림 권한을 확인하지 못했어요',
+        '잠시 후 다시 시도해 주세요.'
+      )
       return false
     }
   }, [])

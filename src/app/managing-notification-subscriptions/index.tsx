@@ -12,6 +12,7 @@ import {
   Button,
   Chip,
   SegmentedControl,
+  StateView,
 } from '@/components/ui/primitives'
 import { DEPARTMENT_LIST } from '@/constants/departments'
 import { useCategoryStore } from '@/store/categoryStore'
@@ -191,8 +192,14 @@ export default function ManagingNotificationSubscriptions() {
       {/* 스크롤 가능한 학과/게시판 칩 영역 (24개 학과도 잘리지 않도록 flex-1 ScrollView 적용) */}
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
-        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          padding: 16,
+          paddingBottom: 24,
+          flexGrow: 1,
+        }}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.isDark ? 'white' : 'black'}
       >
         <View className="mb-3 flex-row items-center justify-between px-1">
           <AppText variant="body13Medium" color={theme.text.alternative}>
@@ -207,21 +214,31 @@ export default function ManagingNotificationSubscriptions() {
           </AppText>
         </View>
 
-        <View className="flex-row flex-wrap gap-2">
-          {visibleDepartments.map((item) => {
-            const isSelected = selectedItems.includes(item.name)
-            return (
-              <Chip
-                key={item.name}
-                label={item.name}
-                tier="control"
-                active={isSelected}
-                leftIcon={isSelected ? 'checkmark' : undefined}
-                onPress={() => handleToggle(item.name)}
-              />
-            )
-          })}
-        </View>
+        {visibleDepartments.length === 0 ? (
+          <StateView
+            icon="search-outline"
+            title="일치하는 게시판이 없어요"
+            description="다른 학과명이나 기관명으로 다시 검색해 보세요."
+            actionLabel="검색어 지우기"
+            onAction={() => setSearchQuery('')}
+          />
+        ) : (
+          <View className="flex-row flex-wrap gap-2">
+            {visibleDepartments.map((item) => {
+              const isSelected = selectedItems.includes(item.name)
+              return (
+                <Chip
+                  key={item.name}
+                  label={item.name}
+                  tier="control"
+                  active={isSelected}
+                  leftIcon={isSelected ? 'checkmark' : undefined}
+                  onPress={() => handleToggle(item.name)}
+                />
+              )
+            })}
+          </View>
+        )}
       </ScrollView>
 
       {/* 하단 저장 CTA */}

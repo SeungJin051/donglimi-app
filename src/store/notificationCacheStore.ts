@@ -116,7 +116,6 @@ export const useNotificationCacheStore = create<NotificationCacheState>()(
               ...state.scopes.all,
               items: state.scopes.all.items.map((x) => ({
                 ...x,
-                is_read: true,
                 read: true,
               })),
             },
