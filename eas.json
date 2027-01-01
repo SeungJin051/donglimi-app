@@ -21,7 +21,6 @@
       "ios": {
         "resourceClass": "m-medium",
         "image": "latest",
-        "scheme": "donglimiapp",
         "buildConfiguration": "Release",
         "credentialsSource": "remote"
       }
