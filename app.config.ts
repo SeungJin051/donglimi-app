@@ -1,11 +1,38 @@
-import fs from 'node:fs'
-import path from 'node:path'
-
 import type { ExpoConfig } from 'expo/config'
 
+interface NodeFsLike {
+  existsSync(filePath: string): boolean
+  writeFileSync(filePath: string, data: string, encoding: string): void
+}
+
+interface NodePathLike {
+  resolve(...segments: string[]): string
+}
+
+interface NodeBufferLike {
+  from(input: string, encoding: string): { toString(enc: string): string }
+}
+
+declare const require: ((id: string) => unknown) | undefined
+
 function resolveGoogleServicesFile(): string | undefined {
-  const raw = process.env.GOOGLE_SERVICES_JSON?.trim()
-  const localPath = path.resolve(__dirname, 'google-services.json')
+  const g = globalThis as unknown as {
+    Buffer?: NodeBufferLike
+    process?: { cwd?: () => string; env?: Record<string, string | undefined> }
+  }
+  const nodeRequire = typeof require === 'function' ? require : undefined
+  const raw = g.process?.env?.GOOGLE_SERVICES_JSON?.trim()
+
+  if (!nodeRequire) {
+    return raw && raw.startsWith('/') ? raw : './google-services.json'
+  }
+
+  const fs = nodeRequire('node:fs') as NodeFsLike
+  const path = nodeRequire('node:path') as NodePathLike
+  const localPath = path.resolve(
+    g.process?.cwd?.() ?? '.',
+    'google-services.json'
+  )
 
   if (raw) {
     // 1. EAS File env var (temp path may not end with .json) or explicit file path
@@ -16,7 +43,7 @@ function resolveGoogleServicesFile(): string | undefined {
     // 2. Inline JSON or base64-encoded JSON stored as EAS Secret env var
     const decoded = raw.startsWith('{')
       ? raw
-      : Buffer.from(raw, 'base64').toString('utf8').trim()
+      : (g.Buffer?.from(raw, 'base64').toString('utf8').trim() ?? '')
 
     if (decoded.startsWith('{')) {
       fs.writeFileSync(localPath, decoded, 'utf8')
