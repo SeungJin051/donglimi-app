@@ -3,7 +3,7 @@ import type { ExpoConfig } from 'expo/config'
 const config: ExpoConfig = {
   name: '동리미',
   slug: 'donglimi-app',
-  version: '1.7',
+  version: '1.8',
   orientation: 'portrait',
   icon: './src/assets/images/icon.png',
   scheme: 'donglimiapp',
@@ -17,7 +17,7 @@ const config: ExpoConfig = {
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.seungjin051.donglimiapp',
-    buildNumber: '48',
+    buildNumber: '49',
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSAppTransportSecurity: {
@@ -32,7 +32,7 @@ const config: ExpoConfig = {
     jsEngine: 'jsc',
   },
   android: {
-    versionCode: 48,
+    versionCode: 49,
     googleServicesFile: './google-services.json',
     adaptiveIcon: {
       foregroundImage: './src/assets/images/adaptive-icon.png',
@@ -92,6 +92,9 @@ const config: ExpoConfig = {
       process.env.EXPO_PUBLIC_ANDROID_BANNER_AD_UNIT,
     EXPO_PUBLIC_ANDROID_INTERSTITIAL_AD_UNIT:
       process.env.EXPO_PUBLIC_ANDROID_INTERSTITIAL_AD_UNIT,
+    EXPO_PUBLIC_IOS_NATIVE_AD_UNIT: process.env.EXPO_PUBLIC_IOS_NATIVE_AD_UNIT,
+    EXPO_PUBLIC_ANDROID_NATIVE_AD_UNIT:
+      process.env.EXPO_PUBLIC_ANDROID_NATIVE_AD_UNIT,
     EXPO_PUBLIC_ALGOLIA_APPLICATION_ID:
       process.env.EXPO_PUBLIC_ALGOLIA_APPLICATION_ID,
     EXPO_PUBLIC_ALGOLIA_SEARCH_ONLY_API_KEY:

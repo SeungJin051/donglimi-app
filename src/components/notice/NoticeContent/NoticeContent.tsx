@@ -1,4 +1,4 @@
-import { useRef, useMemo, useState, useEffect } from 'react'
+import { useRef, useMemo, useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
@@ -14,20 +14,19 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { View, Text, TouchableOpacity } from 'react-native'
+import { View, Text } from 'react-native'
 import Swipeable, {
   SwipeableMethods,
 } from 'react-native-gesture-handler/ReanimatedSwipeable'
 
 import InAppBrowser from '@/components/ui/InAppBrowser/InAppBrowser'
+import PressableScale from '@/components/ui/PressableScale/PressableScale'
 import RightSwipeActions from '@/components/ui/RightSwipeActions/RightSwipeActions'
 import { requireDb } from '@/config/firebaseConfig'
+import { COLORS } from '@/constants/colors'
 import { useInternetStatus } from '@/hooks/useInternetStatus'
-import { useInterstitialAd } from '@/hooks/useInterstitialAd'
-import { useAdStore } from '@/store/adStore'
 import { useScrapStore } from '@/store/scrapStore'
 import { Notice } from '@/types/notice.type'
-import { canShowAd, canShowScrapAd } from '@/utils/adManager'
 import { getFormattedDate } from '@/utils/dateUtils'
 import { getDepartmentStyles } from '@/utils/departmentStyles'
 import { enqueueScrapDelta } from '@/utils/scrapSync'
@@ -47,22 +46,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
   // 인터넷 상태 (훅은 컴포넌트 최상위에서 호출)
   const { isOnline } = useInternetStatus()
 
-  // 광고 관련
-  const {
-    todayAdCount,
-    scrapActionCount,
-    incrementLinkCount,
-    incrementScrapActionCount,
-    increaseCount,
-    resetIfDateChanged,
-  } = useAdStore()
-  const { showAd } = useInterstitialAd()
-
-  // 날짜 체크 (마운트 시 1회)
-  useEffect(() => {
-    resetIfDateChanged()
-  }, [resetIfDateChanged])
-
   // 스와이프 참조
   const swipeableRef = useRef<SwipeableMethods>(null)
 
@@ -79,9 +62,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
   const handleAddScrap = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
 
-    // 스크랩 액션 카운트 증가
-    incrementScrapActionCount()
-
     // 로컬 상태를 먼저 업데이트 (낙관적 UI)
     addScrap({ notice: item })
     swipeableRef.current?.close()
@@ -90,18 +70,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
       if (isOnline === false) {
         await enqueueScrapDelta(item.content_hash, 1)
         showSuccessToast('내 스크랩에 추가했어요')
-
-        // 광고 표시 판단
-        const shouldShow = canShowScrapAd({
-          scrapActionCount: scrapActionCount + 1,
-          todayCount: todayAdCount,
-        })
-        if (shouldShow) {
-          setTimeout(() => {
-            showAd()
-            increaseCount()
-          }, 500)
-        }
         return
       }
       // 서버에 업데이트 시도
@@ -133,18 +101,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
         })
       }
       showSuccessToast('내 스크랩에 추가했어요')
-
-      // 광고 표시 판단
-      const shouldShow = canShowScrapAd({
-        scrapActionCount: scrapActionCount + 1,
-        todayCount: todayAdCount,
-      })
-      if (shouldShow) {
-        setTimeout(() => {
-          showAd()
-          increaseCount()
-        }, 500)
-      }
     } catch (error) {
       // 서버 업데이트 실패!
       console.error('스크랩 추가 실패:', error)
@@ -162,9 +118,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
   const handleRemoveScrap = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
 
-    // 스크랩 액션 카운트 증가
-    incrementScrapActionCount()
-
     // 로컬 상태 먼저 업데이트
     removeScrap({ notice: item })
     swipeableRef.current?.close()
@@ -173,18 +126,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
       if (isOnline === false) {
         await enqueueScrapDelta(item.content_hash, -1)
         showSuccessToast('내 스크랩에서 삭제했어요')
-
-        // 광고 표시 판단
-        const shouldShow = canShowScrapAd({
-          scrapActionCount: scrapActionCount + 1,
-          todayCount: todayAdCount,
-        })
-        if (shouldShow) {
-          setTimeout(() => {
-            showAd()
-            increaseCount()
-          }, 500)
-        }
         return
       }
       // 서버에 업데이트 시도
@@ -216,18 +157,6 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
         })
       }
       showSuccessToast('내 스크랩에서 삭제했어요')
-
-      // 광고 표시 판단
-      const shouldShow = canShowScrapAd({
-        scrapActionCount: scrapActionCount + 1,
-        todayCount: todayAdCount,
-      })
-      if (shouldShow) {
-        setTimeout(() => {
-          showAd()
-          increaseCount()
-        }, 500)
-      }
     } catch (error) {
       // 서버 업데이트 실패 시 롤백
       console.error('스크랩 삭제 실패:', error)
@@ -250,24 +179,9 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
   const handleOpenLink = () => {
     if (!item.link) return
 
-    // 링크 열람 카운트 증가
-    incrementLinkCount()
-
     // 도서관 사이트는 외부 브라우저로 바로 열기 (SSL 이슈)
     if (item.link.includes('lib.deu.ac.kr')) {
       WebBrowser.openBrowserAsync(item.link)
-      const { linkOpenCount: viewedAfter, todayAdCount: today } =
-        useAdStore.getState()
-      const shouldShow = canShowAd({
-        viewedCount: viewedAfter,
-        todayCount: today,
-      })
-      if (shouldShow) {
-        setTimeout(() => {
-          showAd()
-          increaseCount()
-        }, 500)
-      }
       return
     }
 
@@ -276,24 +190,8 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
     setBrowserVisible(true)
   }
 
-  // 브라우저 닫기 핸들러 (광고 로직 포함)
   const handleBrowserClose = () => {
     setBrowserVisible(false)
-
-    const { linkOpenCount: viewedAfter, todayAdCount: today } =
-      useAdStore.getState()
-    const shouldShow = canShowAd({
-      viewedCount: viewedAfter,
-      todayCount: today,
-    })
-
-    if (shouldShow) {
-      // UX 딜레이 (500ms)
-      setTimeout(() => {
-        showAd()
-        increaseCount() // 영구 저장
-      }, 500)
-    }
   }
 
   return (
@@ -313,31 +211,30 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
         overshootLeft={false}
         overshootRight={false}
       >
-        <TouchableOpacity
-          className="ml-4 mr-0 min-h-[105px] rounded-l-lg border-b border-l border-t border-gray-200 bg-white p-5 pr-4"
+        <PressableScale
+          className="ml-4 min-h-[105px] rounded-l-card bg-surface p-4"
           onPress={handleOpenLink}
-          activeOpacity={0.7}
         >
-          <View className="flex-1 justify-between">
+          <View className="flex-1 justify-between gap-3">
             <View className="flex-row items-start justify-between">
               <Text
-                className="flex-1 pr-2 text-base font-medium leading-snug text-gray-900"
+                className="flex-1 pr-2 text-[15px] font-semibold leading-snug text-text-primary"
                 numberOfLines={2}
               >
                 {item.title}
               </Text>
               {isScraped && (
-                <Ionicons name="bookmark" size={20} color="#0158a6" />
+                <Ionicons name="bookmark" size={20} color={COLORS.primary} />
               )}
             </View>
 
             <View className="flex-row items-center justify-between gap-3">
-              <View className="flex-1 flex-row items-center gap-2">
+              <View className="flex-1 flex-row items-center gap-1.5">
                 <View
-                  className={`rounded-md px-2.5 py-1 ${departmentStyle.bg}`}
+                  className={`rounded-badge px-2.5 py-1 ${departmentStyle.bg}`}
                 >
                   <Text
-                    className={`text-xs font-medium ${departmentStyle.text}`}
+                    className={`text-xs font-semibold ${departmentStyle.text}`}
                   >
                     {item.department}
                   </Text>
@@ -345,23 +242,20 @@ export const NoticeContent = ({ item }: NoticeContentProps) => {
 
                 <View className="flex-1 flex-row flex-wrap gap-1.5">
                   {item.tags.slice(0, 2).map((tag) => (
-                    <View
-                      key={tag}
-                      className="rounded-md bg-gray-100 px-2 py-1"
-                    >
-                      <Text className="text-xs font-medium text-gray-600">
+                    <View key={tag} className="rounded-badge bg-bg px-2 py-1">
+                      <Text className="text-xs font-medium text-text-secondary">
                         #{tag}
                       </Text>
                     </View>
                   ))}
                 </View>
               </View>
-              <Text className="text-xs font-normal text-gray-500">
+              <Text className="text-xs font-normal text-text-tertiary">
                 {getFormattedDate(item.saved_at)}
               </Text>
             </View>
           </View>
-        </TouchableOpacity>
+        </PressableScale>
       </Swipeable>
 
       <InAppBrowser
