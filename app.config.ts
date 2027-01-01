@@ -1,14 +1,33 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
 import type { ExpoConfig } from 'expo/config'
 
-const googleServicesEnv = process.env.GOOGLE_SERVICES_JSON?.trim()
-const isGoogleServicesFilePath = Boolean(
-  googleServicesEnv &&
-    (googleServicesEnv.startsWith('/') || googleServicesEnv.startsWith('.')) &&
-    googleServicesEnv.endsWith('.json')
-)
-const resolvedGoogleServicesFile = isGoogleServicesFilePath
-  ? googleServicesEnv
-  : './google-services.json'
+function resolveGoogleServicesFile(): string | undefined {
+  const raw = process.env.GOOGLE_SERVICES_JSON?.trim()
+  const localPath = path.resolve(__dirname, 'google-services.json')
+
+  if (raw) {
+    // 1. EAS File env var (temp path may not end with .json) or explicit file path
+    if (fs.existsSync(raw)) {
+      return raw
+    }
+
+    // 2. Inline JSON or base64-encoded JSON stored as EAS Secret env var
+    const decoded = raw.startsWith('{')
+      ? raw
+      : Buffer.from(raw, 'base64').toString('utf8').trim()
+
+    if (decoded.startsWith('{')) {
+      fs.writeFileSync(localPath, decoded, 'utf8')
+      return './google-services.json'
+    }
+  }
+
+  return fs.existsSync(localPath) ? './google-services.json' : undefined
+}
+
+const resolvedGoogleServicesFile = resolveGoogleServicesFile()
 
 const config: ExpoConfig = {
   name: '동리미',
