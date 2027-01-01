@@ -28,15 +28,18 @@ export const PopularNoticesSection = React.memo(
     }
 
     return (
-      <View className="mb-3 pt-1">
-        <View className="mb-2.5 flex-row items-center justify-between px-5">
-          <View className="flex-row items-center gap-1.5">
-            <Ionicons name="flame" size={16} color={theme.status.urgent.text} />
-            <AppText variant="body15Bold" color={theme.text.strong}>
-              많이 스크랩된 인기 공지
-            </AppText>
-          </View>
-          <AppText variant="caption12" color={theme.text.alternative}>
+      <View
+        className="mb-3 pb-4 pt-1"
+        style={{
+          borderBottomWidth: 1,
+          borderBottomColor: theme.line.neutral,
+        }}
+      >
+        <View className="mb-3 flex-row items-baseline justify-between px-5">
+          <AppText variant="body15Bold" color={theme.text.strong}>
+            인기 공지
+          </AppText>
+          <AppText variant="caption12" color={theme.text.alternative} tabular>
             TOP {popularNotices.length}
           </AppText>
         </View>
@@ -44,7 +47,7 @@ export const PopularNoticesSection = React.memo(
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 10 }}
+          contentContainerStyle={{ paddingHorizontal: 20, gap: 10 }}
         >
           {popularNotices.map((notice, index) => {
             const deptTone = getDepartmentTone(notice.department, theme)
@@ -54,37 +57,27 @@ export const PopularNoticesSection = React.memo(
                 activeOpacity={pressOpacity.card}
                 onPress={() => handlePress(notice)}
                 style={{
-                  width: 224,
-                  backgroundColor: theme.background.layer1,
+                  width: 220,
+                  backgroundColor: theme.background.layer2,
                   borderRadius: radius.md,
-                  borderWidth: 1,
-                  borderColor: theme.line.normal,
                   padding: 14,
                 }}
               >
                 <View className="mb-2 flex-row items-center justify-between">
-                  <View className="flex-1 flex-row items-center gap-1.5 pr-1">
-                    <View
-                      className="h-5 w-5 items-center justify-center rounded-md"
-                      style={{
-                        backgroundColor:
-                          index === 0
-                            ? theme.brand.normal
-                            : theme.background.layer3,
-                      }}
+                  <View className="flex-1 flex-row items-center gap-1.5 pr-2">
+                    <AppText
+                      variant="caption12Bold"
+                      color={
+                        index === 0
+                          ? theme.brand.normal
+                          : theme.text.alternative
+                      }
+                      tabular
                     >
-                      <AppText
-                        variant="caption10Bold"
-                        color={
-                          index === 0 ? theme.brand.onBrand : theme.text.neutral
-                        }
-                        tabular
-                      >
-                        {index + 1}
-                      </AppText>
-                    </View>
+                      {index + 1}
+                    </AppText>
                     <View
-                      className="max-w-[125px] rounded-full px-2 py-0.5"
+                      className="max-w-[130px] rounded-full px-2 py-0.5"
                       style={{ backgroundColor: deptTone.bg }}
                     >
                       <AppText
@@ -101,11 +94,17 @@ export const PopularNoticesSection = React.memo(
                     <Ionicons
                       name="bookmark"
                       size={11}
-                      color={theme.brand.normal}
+                      color={
+                        index === 0 ? theme.brand.normal : theme.text.disable
+                      }
                     />
                     <AppText
-                      variant="caption12SemiBold"
-                      color={theme.brand.strong}
+                      variant="caption12Bold"
+                      color={
+                        index === 0
+                          ? theme.brand.strong
+                          : theme.text.alternative
+                      }
                       tabular
                     >
                       {notice.scrap_count}
@@ -114,7 +113,7 @@ export const PopularNoticesSection = React.memo(
                 </View>
 
                 <AppText
-                  variant="body14SemiBold"
+                  variant="body14Bold"
                   color={theme.text.strong}
                   numberOfLines={2}
                 >

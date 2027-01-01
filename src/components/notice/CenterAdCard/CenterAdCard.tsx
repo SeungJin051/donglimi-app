@@ -37,46 +37,45 @@ export const CenterAdCard = React.memo(function CenterAdCard({
   if (variant === 'inline-card') {
     return (
       <View
-        className="mx-4 mb-3 overflow-hidden"
+        className="px-5 py-4"
         style={{
-          backgroundColor: theme.background.layer1,
-          borderWidth: 1,
-          borderColor: theme.line.normal,
-          borderRadius: radius.md,
+          backgroundColor: theme.background.canvas,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.line.neutral,
         }}
       >
         <View
-          className="flex-row items-center justify-between px-3.5 py-2"
+          className="overflow-hidden"
           style={{
-            borderBottomWidth: 1,
-            borderBottomColor: theme.line.neutral,
+            backgroundColor: theme.background.layer2,
+            borderRadius: radius.md,
           }}
         >
-          <View
-            className="rounded px-1.5 py-0.5"
-            style={{ backgroundColor: theme.background.layer3 }}
-          >
+          <View className="flex-row items-center justify-between px-3.5 pb-1 pt-2.5">
             <AppText variant="caption10Bold" color={theme.text.alternative}>
               AD
             </AppText>
+            <AppText variant="caption12" color={theme.text.disable}>
+              스폰서
+            </AppText>
           </View>
-          <AppText variant="caption12" color={theme.text.disable}>
-            스폰서
-          </AppText>
-        </View>
-        <View className="items-center justify-center py-2.5">
-          <BannerAd
-            ref={bannerRef}
-            unitId={adUnitId}
-            size={BannerAdSize.MEDIUM_RECTANGLE}
-            requestOptions={{
-              requestNonPersonalizedAdsOnly: false,
-            }}
-            onAdFailedToLoad={(error) => {
-              devWarn('[CenterAdCard] inline MREC load failed:', error.message)
-              setHasError(true)
-            }}
-          />
+          <View className="items-center justify-center pb-2.5 pt-1">
+            <BannerAd
+              ref={bannerRef}
+              unitId={adUnitId}
+              size={BannerAdSize.MEDIUM_RECTANGLE}
+              requestOptions={{
+                requestNonPersonalizedAdsOnly: false,
+              }}
+              onAdFailedToLoad={(error) => {
+                devWarn(
+                  '[CenterAdCard] inline MREC load failed:',
+                  error.message
+                )
+                setHasError(true)
+              }}
+            />
+          </View>
         </View>
       </View>
     )
@@ -84,11 +83,12 @@ export const CenterAdCard = React.memo(function CenterAdCard({
 
   return (
     <View
-      className="items-center justify-center py-1.5"
+      className="items-center justify-center overflow-hidden py-2"
       style={{
         backgroundColor: theme.background.canvas,
+        borderTopWidth: 1,
         borderBottomWidth: 1,
-        borderBottomColor: theme.line.neutral,
+        borderColor: theme.line.neutral,
       }}
     >
       <BannerAd

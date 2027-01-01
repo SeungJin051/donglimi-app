@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
 import {
   ActivityIndicator,
   FlatList,
@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { NoticeContent } from '@/components/notice/NoticeContent/NoticeContent'
 import { AppText, Chip, StateView } from '@/components/ui/primitives'
 import { useAlgoliaSearch } from '@/hooks/useAlgoliaSearch'
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { useSearchStore } from '@/store/searchStore'
 import { fontFamily, pressOpacity, radius, useTheme } from '@/theme'
 import type { Notice } from '@/types/notice.type'
@@ -36,30 +37,51 @@ export default function HomepageSearchScreen() {
   const { theme } = useTheme()
   const insets = useSafeAreaInsets()
   const router = useRouter()
+  const { readingMaxWidth, isTabletOrFoldable } = useResponsiveLayout()
+  const { q: initialQueryParam } = useLocalSearchParams<{ q?: string }>()
+  const normalizedInitialQuery = useMemo(() => {
+    if (!initialQueryParam) return ''
+    const raw = Array.isArray(initialQueryParam)
+      ? initialQueryParam[0]
+      : initialQueryParam
+    return sanitizeUserText(raw ?? '', 80)
+  }, [initialQueryParam])
 
   const searchHistory = useSearchStore((s) => s.searchHistory)
   const addHistory = useSearchStore((s) => s.addHistory)
   const removeHistory = useSearchStore((s) => s.removeHistory)
   const clearHistory = useSearchStore((s) => s.clearHistory)
 
-  const { results, isLoading, error, totalHits, search, clearResults } =
-    useAlgoliaSearch()
+  const { results, isLoading, error, search, clearResults } = useAlgoliaSearch()
 
   const [query, setQuery] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const skipNextDebounceRef = useRef(false)
 
   useEffect(() => {
+    if (normalizedInitialQuery) {
+      skipNextDebounceRef.current = true
+      setQuery(normalizedInitialQuery)
+      setHasSearched(true)
+      void search(normalizedInitialQuery)
+      return
+    }
     const timer = setTimeout(() => {
       inputRef.current?.focus()
     }, 180)
     return () => clearTimeout(timer)
-  }, [])
+  }, [normalizedInitialQuery, search])
 
   // 2글자 이상 라이브 디바운스 검색
   useEffect(() => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current)
+
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false
+      return
+    }
 
     const cleaned = sanitizeUserText(query, 80)
     if (cleaned.length < 2) {
@@ -84,6 +106,8 @@ export default function HomepageSearchScreen() {
     (term: string) => {
       const cleaned = sanitizeUserText(term, 80)
       if (!cleaned) return
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current)
+      skipNextDebounceRef.current = true
       setQuery(cleaned)
       setHasSearched(true)
       addHistory(cleaned)
@@ -92,6 +116,15 @@ export default function HomepageSearchScreen() {
     },
     [addHistory, search]
   )
+
+  const uniqueResults = useMemo(() => {
+    const seen = new Set<string>()
+    return results.filter((item) => {
+      if (!item.content_hash || seen.has(item.content_hash)) return false
+      seen.add(item.content_hash)
+      return true
+    })
+  }, [results])
 
   const handleClear = useCallback(() => {
     setQuery('')
@@ -128,7 +161,10 @@ export default function HomepageSearchScreen() {
         }}
       >
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) router.back()
+            else router.replace('/(tabs)')
+          }}
           activeOpacity={pressOpacity.icon}
           className="h-9 w-9 items-center justify-center rounded-xl"
           accessibilityLabel="뒤로 가기"
@@ -182,7 +218,13 @@ export default function HomepageSearchScreen() {
       {/* 검색 전: 최근 검색어 + 추천 검색 키워드 */}
       {!hasSearched ? (
         <ScrollView
-          contentContainerStyle={{ padding: 20, gap: 24 }}
+          contentContainerStyle={{
+            padding: 20,
+            gap: 24,
+            width: '100%',
+            maxWidth: isTabletOrFoldable ? readingMaxWidth : undefined,
+            alignSelf: 'center',
+          }}
           keyboardShouldPersistTaps="handled"
         >
           {searchHistory.length > 0 && (
@@ -261,20 +303,29 @@ export default function HomepageSearchScreen() {
         />
       ) : (
         <FlatList
-          data={results}
+          data={uniqueResults}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
           keyboardShouldPersistTaps="handled"
+          style={
+            isTabletOrFoldable
+              ? {
+                  width: '100%',
+                  maxWidth: readingMaxWidth,
+                  alignSelf: 'center',
+                }
+              : undefined
+          }
           contentContainerStyle={{ flexGrow: 1, paddingBottom: 28 }}
           ListHeaderComponent={
-            results.length > 0 ? (
+            uniqueResults.length > 0 ? (
               <View className="px-5 pb-2.5 pt-3">
                 <AppText
                   variant="body13Medium"
                   color={theme.text.alternative}
                   tabular
                 >
-                  검색 결과 {totalHits}건
+                  검색 결과 {uniqueResults.length}건
                 </AppText>
               </View>
             ) : undefined
@@ -292,7 +343,8 @@ export default function HomepageSearchScreen() {
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={7}
-          showsVerticalScrollIndicator={false}
+          showsVerticalScrollIndicator
+          indicatorStyle={theme.isDark ? 'white' : 'black'}
         />
       )}
     </View>

@@ -3,15 +3,12 @@ import React, { useCallback, useRef } from 'react'
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { TouchableOpacity, View } from 'react-native'
-import Swipeable, {
-  SwipeableMethods,
-} from 'react-native-gesture-handler/ReanimatedSwipeable'
 
 import { AppText } from '@/components/ui/primitives'
 import { useInternetStatus } from '@/hooks/useInternetStatus'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
 import { useScrapStore, type Scrap } from '@/store/scrapStore'
-import { pressOpacity, radius, useTheme } from '@/theme'
+import { pressOpacity, useTheme } from '@/theme'
 import { getFormattedDate } from '@/utils/dateUtils'
 import { getDepartmentTone } from '@/utils/departmentStyles'
 import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
@@ -28,15 +25,16 @@ export const ScrapItem = React.memo(function ScrapItem({
   const { theme } = useTheme()
   const { isOnline } = useInternetStatus()
   const { openNotice } = useInAppBrowser()
-  const swipeableRef = useRef<SwipeableMethods>(null)
+  const isDeletingRef = useRef(false)
 
   const notice = item.notice
   const departmentTone = getDepartmentTone(notice.department, theme)
   const formattedDate = getFormattedDate(notice.saved_at)
 
   const handleDelete = useCallback(async () => {
+    if (isDeletingRef.current) return
+    isDeletingRef.current = true
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {})
-    swipeableRef.current?.close()
 
     const { removeScrap, addScrap } = useScrapStore.getState()
     removeScrap(item)
@@ -55,7 +53,9 @@ export const ScrapItem = React.memo(function ScrapItem({
     } catch (error) {
       devWarn('[ScrapItem] remove failed:', error)
       addScrap(item)
-      showInfoToast('스크랩을 삭제하지 못했어요', '잠시 후 다시 시도해주세요.')
+      showInfoToast('스크랩을 삭제하지 못했어요', '잠시 후 다시 시도해 주세요.')
+    } finally {
+      isDeletingRef.current = false
     }
   }, [item, isOnline, notice.content_hash, notice.target_id])
 
@@ -63,117 +63,65 @@ export const ScrapItem = React.memo(function ScrapItem({
     openNotice(notice, { trackAdOnClose: true })
   }, [openNotice, notice])
 
-  const renderRightActions = useCallback(
-    () => (
-      <View className="mb-3 ml-2 justify-center">
+  return (
+    <TouchableOpacity
+      activeOpacity={pressOpacity.row}
+      onPress={handleOpen}
+      className="px-5 py-4"
+      style={{
+        backgroundColor: theme.background.canvas,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.neutral,
+      }}
+    >
+      <View className="mb-2 flex-row items-center justify-between">
+        <View className="flex-1 flex-row items-center gap-2 pr-3">
+          <View
+            className="rounded-full px-2.5 py-0.5"
+            style={{ backgroundColor: departmentTone.bg }}
+          >
+            <AppText
+              variant="caption12"
+              color={departmentTone.text}
+              numberOfLines={1}
+            >
+              {notice.department || '일반공지'}
+            </AppText>
+          </View>
+          {formattedDate ? (
+            <AppText variant="caption12" color={theme.text.alternative} tabular>
+              {formattedDate}
+            </AppText>
+          ) : null}
+        </View>
+
         <TouchableOpacity
-          activeOpacity={pressOpacity.button}
           onPress={() => void handleDelete()}
-          className="w-20 flex-1 items-center justify-center gap-1"
-          style={{
-            backgroundColor: theme.status.urgent.text,
-            borderRadius: radius.md,
-          }}
+          activeOpacity={pressOpacity.icon}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityLabel="스크랩 해제"
         >
-          <Ionicons
-            name="trash-outline"
-            size={20}
-            color={theme.brand.onBrand}
-          />
-          <AppText variant="caption12SemiBold" color={theme.brand.onBrand}>
-            삭제
-          </AppText>
+          <Ionicons name="bookmark" size={18} color={theme.brand.normal} />
         </TouchableOpacity>
       </View>
-    ),
-    [handleDelete, theme.status.urgent.text, theme.brand.onBrand]
-  )
 
-  return (
-    <View className="mx-4">
-      <Swipeable
-        ref={swipeableRef}
-        renderRightActions={renderRightActions}
-        overshootRight={false}
-        rightThreshold={48}
-      >
-        <TouchableOpacity
-          activeOpacity={pressOpacity.card}
-          onPress={handleOpen}
-          className="mb-3 px-4 py-3.5"
-          style={{
-            backgroundColor: theme.background.layer1,
-            borderRadius: radius.md,
-            borderWidth: 1,
-            borderColor: theme.line.normal,
-          }}
+      <AppText variant="body15Bold" color={theme.text.strong} numberOfLines={2}>
+        {notice.title}
+      </AppText>
+
+      {notice.tags && notice.tags.length > 0 && (
+        <AppText
+          variant="caption12"
+          color={theme.text.disable}
+          numberOfLines={1}
+          className="mt-1.5"
         >
-          <View className="mb-2 flex-row items-center justify-between">
-            <View
-              className="rounded-full px-2.5 py-0.5"
-              style={{
-                backgroundColor: departmentTone.bg,
-                borderWidth: 1,
-                borderColor: departmentTone.border,
-              }}
-            >
-              <AppText
-                variant="caption12SemiBold"
-                color={departmentTone.text}
-                numberOfLines={1}
-              >
-                {notice.department || '일반공지'}
-              </AppText>
-            </View>
-
-            <TouchableOpacity
-              onPress={() => void handleDelete()}
-              activeOpacity={pressOpacity.icon}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              className="h-7 w-7 items-center justify-center rounded-full"
-              style={{ backgroundColor: theme.brand.weak }}
-              accessibilityLabel="스크랩 해제"
-            >
-              <Ionicons name="bookmark" size={15} color={theme.brand.normal} />
-            </TouchableOpacity>
-          </View>
-
-          <AppText
-            variant="body15SemiBold"
-            color={theme.text.strong}
-            numberOfLines={2}
-            className="mb-2"
-          >
-            {notice.title}
-          </AppText>
-
-          <View className="flex-row items-center justify-between">
-            {formattedDate ? (
-              <AppText
-                variant="caption12"
-                color={theme.text.alternative}
-                tabular
-              >
-                {formattedDate}
-              </AppText>
-            ) : (
-              <View />
-            )}
-            {notice.tags && notice.tags.length > 0 && (
-              <AppText
-                variant="caption12Medium"
-                color={theme.brand.strong}
-                numberOfLines={1}
-              >
-                {notice.tags
-                  .slice(0, 2)
-                  .map((t) => `#${t}`)
-                  .join(' ')}
-              </AppText>
-            )}
-          </View>
-        </TouchableOpacity>
-      </Swipeable>
-    </View>
+          {notice.tags
+            .slice(0, 2)
+            .map((t) => `#${t}`)
+            .join(' ')}
+        </AppText>
+      )}
+    </TouchableOpacity>
   )
 })

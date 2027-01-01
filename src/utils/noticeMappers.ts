@@ -27,17 +27,15 @@ function hitToSavedAtTimestamp(hit: AlgoliaNoticeHit): Timestamp {
   const savedAtVal =
     hit.saved_at_ms ?? hit.saved_at ?? hit.published_at_ms ?? hit.published_at
 
-  let savedAtMs: number
+  let savedAtMs = 0
   if (typeof savedAtVal === 'number') {
     savedAtMs = savedAtVal
   } else if (typeof savedAtVal === 'string' && savedAtVal) {
     savedAtMs = new Date(savedAtVal).getTime()
-  } else {
-    savedAtMs = Date.now()
   }
 
   return Timestamp.fromMillis(
-    Number.isFinite(savedAtMs) ? savedAtMs : Date.now()
+    Number.isFinite(savedAtMs) && savedAtMs > 0 ? savedAtMs : 0
   )
 }
 
@@ -67,7 +65,7 @@ export function mapFirestoreDocToNotice(
   const data = doc.data()
   const rawSaved = data.saved_at
   const saved_at =
-    rawSaved instanceof Timestamp ? rawSaved : Timestamp.fromMillis(Date.now())
+    rawSaved instanceof Timestamp ? rawSaved : Timestamp.fromMillis(0)
 
   return {
     category: data.category ?? '',

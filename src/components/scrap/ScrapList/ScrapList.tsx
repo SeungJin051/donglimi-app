@@ -1,10 +1,20 @@
-import React, { useCallback } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { FlatList } from 'react-native'
 
+import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
+import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
 import { ScrapItem } from '@/components/scrap/ScrapItem/ScrapItem'
 import { StateView } from '@/components/ui/primitives'
 import type { Scrap } from '@/store/scrapStore'
+import { useTheme } from '@/theme'
+import { registerTabScrollRef } from '@/utils/scrollRefs'
+
+type ScrapFeedItem =
+  | { type: 'scrap'; data: Scrap; key: string }
+  | { type: 'ad'; key: string }
+
+const AD_INTERVAL = 6
 
 interface ScrapListProps {
   scraps: Scrap[]
@@ -17,22 +27,55 @@ export function ScrapList({
   hasActiveFilter,
   onResetFilter,
 }: ScrapListProps) {
-  const renderItem = useCallback(
-    ({ item }: { item: Scrap }) => <ScrapItem item={item} />,
-    []
-  )
+  const { isDark } = useTheme()
+  const listRef = useRef<FlatList<ScrapFeedItem>>(null)
 
-  const keyExtractor = useCallback(
-    (item: Scrap) => `scrap-${item.notice.content_hash}`,
-    []
-  )
+  useEffect(() => {
+    registerTabScrollRef('scrap', listRef)
+    return () => registerTabScrollRef('scrap', null)
+  }, [])
+
+  // 공지 탭과 동일하게 6개마다 인라인 카드형 광고 삽입
+  const feedItems = useMemo<ScrapFeedItem[]>(() => {
+    const result: ScrapFeedItem[] = []
+    scraps.forEach((scrap, index) => {
+      result.push({
+        type: 'scrap',
+        data: scrap,
+        key: `scrap-${scrap.notice.content_hash}`,
+      })
+      const count = index + 1
+      if (count % AD_INTERVAL === 0) {
+        result.push({
+          type: 'ad',
+          key: `scrap-ad-inline-${count}`,
+        })
+      }
+    })
+    return result
+  }, [scraps])
+
+  const renderItem = useCallback(({ item }: { item: ScrapFeedItem }) => {
+    if (item.type === 'ad') {
+      return <CenterAdCard variant="inline-card" />
+    }
+    return <ScrapItem item={item.data} />
+  }, [])
+
+  const keyExtractor = useCallback((item: ScrapFeedItem) => item.key, [])
 
   return (
     <FlatList
-      data={scraps}
+      ref={listRef}
+      data={feedItems}
       renderItem={renderItem}
       keyExtractor={keyExtractor}
-      contentContainerStyle={{ flexGrow: 1, paddingTop: 4, paddingBottom: 28 }}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{
+        flexGrow: 1,
+        paddingTop: 4,
+        paddingBottom: LIQUID_TAB_BAR_CLEARANCE + 20,
+      }}
       ListEmptyComponent={
         <StateView
           icon={hasActiveFilter ? 'search-outline' : 'bookmark-outline'}
@@ -55,7 +98,9 @@ export function ScrapList({
       initialNumToRender={10}
       maxToRenderPerBatch={10}
       windowSize={7}
-      showsVerticalScrollIndicator={false}
+      showsVerticalScrollIndicator
+      indicatorStyle={isDark ? 'white' : 'black'}
+      scrollIndicatorInsets={{ bottom: LIQUID_TAB_BAR_CLEARANCE }}
     />
   )
 }

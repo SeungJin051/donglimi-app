@@ -101,68 +101,94 @@ export async function applyNoticeScrapDelta(params: {
   return true
 }
 
+let storageChain: Promise<void> = Promise.resolve()
+let isFlushing = false
+
+function withStorageLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = storageChain.then(task, task)
+  storageChain = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
 export async function enqueueScrapDelta(
   contentHash: string,
   delta: 1 | -1,
   targetId?: string
 ): Promise<void> {
-  const queue = await readQueue()
-  queue.push({ contentHash, targetId, delta })
-  await writeQueue(queue)
+  await withStorageLock(async () => {
+    const queue = await readQueue()
+    queue.push({ contentHash, targetId, delta })
+    await writeQueue(queue)
+  })
 }
 
 /**
  * 오프라인 대기 큐를 안전하게 플러시합니다.
- * 항목별 성공/실패를 추적하여 부분 실패 시에도 이미 반영된 항목이 중복 재실행되지 않습니다.
+ * - 직렬 락 + 스냅샷 길이 추적으로 플러시 도중 새로 추가된 항목이 유실되지 않습니다.
+ * - 항목별 성공/실패를 추적하여 부분 실패 시에도 이미 반영된 항목이 중복 재실행되지 않습니다.
  */
 export async function flushScrapQueue(): Promise<void> {
-  const queue = await readQueue()
-  if (queue.length === 0) return
+  if (isFlushing) return
+  isFlushing = true
 
-  const aggregated = new Map<
-    string,
-    { contentHash: string; targetId?: string; totalDelta: number }
-  >()
+  try {
+    const snapshot = await withStorageLock(() => readQueue())
+    if (snapshot.length === 0) return
 
-  for (const op of queue) {
-    const existing = aggregated.get(op.contentHash)
-    if (existing) {
-      existing.totalDelta += op.delta
-      if (!existing.targetId && op.targetId) {
-        existing.targetId = op.targetId
-      }
-    } else {
-      aggregated.set(op.contentHash, {
-        contentHash: op.contentHash,
-        targetId: op.targetId,
-        totalDelta: op.delta,
-      })
-    }
-  }
+    const aggregated = new Map<
+      string,
+      { contentHash: string; targetId?: string; totalDelta: number }
+    >()
 
-  const remaining: PendingScrapOp[] = []
-
-  for (const entry of aggregated.values()) {
-    if (entry.totalDelta === 0) continue
-    try {
-      await applyNoticeScrapDelta({
-        contentHash: entry.contentHash,
-        targetId: entry.targetId,
-        delta: entry.totalDelta,
-      })
-    } catch (error) {
-      devWarn('[scrapSync] flush item failed, keeping in queue:', error)
-      const sign: 1 | -1 = entry.totalDelta > 0 ? 1 : -1
-      const count = Math.abs(entry.totalDelta)
-      for (let i = 0; i < count; i += 1) {
-        remaining.push({
-          contentHash: entry.contentHash,
-          targetId: entry.targetId,
-          delta: sign,
+    for (const op of snapshot) {
+      const existing = aggregated.get(op.contentHash)
+      if (existing) {
+        existing.totalDelta += op.delta
+        if (!existing.targetId && op.targetId) {
+          existing.targetId = op.targetId
+        }
+      } else {
+        aggregated.set(op.contentHash, {
+          contentHash: op.contentHash,
+          targetId: op.targetId,
+          totalDelta: op.delta,
         })
       }
     }
-  }
 
-  await writeQueue(remaining)
+    const failedOps: PendingScrapOp[] = []
+
+    for (const entry of aggregated.values()) {
+      if (entry.totalDelta === 0) continue
+      try {
+        await applyNoticeScrapDelta({
+          contentHash: entry.contentHash,
+          targetId: entry.targetId,
+          delta: entry.totalDelta,
+        })
+      } catch (error) {
+        devWarn('[scrapSync] flush item failed, keeping in queue:', error)
+        const sign: 1 | -1 = entry.totalDelta > 0 ? 1 : -1
+        const count = Math.abs(entry.totalDelta)
+        for (let i = 0; i < count; i += 1) {
+          failedOps.push({
+            contentHash: entry.contentHash,
+            targetId: entry.targetId,
+            delta: sign,
+          })
+        }
+      }
+    }
+
+    await withStorageLock(async () => {
+      const latestQueue = await readQueue()
+      const newlyAppended = latestQueue.slice(snapshot.length)
+      await writeQueue([...failedOps, ...newlyAppended])
+    })
+  } finally {
+    isFlushing = false
+  }
 }
