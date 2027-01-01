@@ -16,6 +16,10 @@ export async function ensureLocalNotificationPermission(): Promise<boolean> {
   }
 }
 
+export type ScheduleReminderResult =
+  | { ok: true; reminder: LocalReminder }
+  | { ok: false; reason: 'past' | 'permission' | 'error' }
+
 export async function scheduleLocalReminder(params: {
   key: string
   title: string
@@ -23,14 +27,14 @@ export async function scheduleLocalReminder(params: {
   triggerDate: Date
   type: 'academic' | 'notice'
   link?: string
-}): Promise<LocalReminder | null> {
+}): Promise<ScheduleReminderResult> {
   const now = Date.now()
   if (params.triggerDate.getTime() <= now + 5000) {
-    return null
+    return { ok: false, reason: 'past' }
   }
 
   const permitted = await ensureLocalNotificationPermission()
-  if (!permitted) return null
+  if (!permitted) return { ok: false, reason: 'permission' }
 
   const store = useReminderStore.getState()
   const existing = store.reminders[params.key]
@@ -72,10 +76,10 @@ export async function scheduleLocalReminder(params: {
       link: params.link,
     }
     store.setReminder(reminder)
-    return reminder
+    return { ok: true, reminder }
   } catch (error) {
     devWarn('[localReminders] schedule failed:', error)
-    return null
+    return { ok: false, reason: 'error' }
   }
 }
 

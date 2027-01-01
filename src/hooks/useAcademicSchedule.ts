@@ -64,6 +64,7 @@ export function useAcademicSchedule() {
     semester: query.data?.semester ?? '',
     url: query.data?.url ?? DEFAULT_SCHEDULE_URL,
     isLoading: query.isLoading,
+    isRefetching: query.isRefetching,
     error: query.error ? '학사일정을 불러오지 못했어요.' : null,
     refetch: query.refetch,
   }
