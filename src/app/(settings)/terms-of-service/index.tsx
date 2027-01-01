@@ -51,7 +51,8 @@ export default function TermsOfServiceScreen() {
 
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: 36 }}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.isDark ? 'white' : 'black'}
       >
         <Card className="gap-5 p-5">
           <AppText

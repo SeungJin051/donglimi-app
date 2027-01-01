@@ -122,7 +122,7 @@ export default function SuggestionScreen() {
 
       <KeyboardAvoidingView
         className="flex-1"
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           contentContainerStyle={{ padding: 20, gap: 20, paddingBottom: 32 }}
@@ -194,10 +194,16 @@ export default function SuggestionScreen() {
               </AppText>
               <AppText
                 variant="caption12"
-                color={theme.text.alternative}
+                color={
+                  cleanedTitle.length > 0 && cleanedTitle.length < 5
+                    ? theme.status.caution.text
+                    : theme.text.alternative
+                }
                 tabular
               >
-                {title.length} / 100
+                {cleanedTitle.length > 0 && cleanedTitle.length < 5
+                  ? `최소 5자 필요 · ${title.length} / 100`
+                  : `${title.length} / 100`}
               </AppText>
             </View>
             <TextInput
@@ -228,10 +234,16 @@ export default function SuggestionScreen() {
               </AppText>
               <AppText
                 variant="caption12"
-                color={theme.text.alternative}
+                color={
+                  cleanedContent.length > 0 && cleanedContent.length < 5
+                    ? theme.status.caution.text
+                    : theme.text.alternative
+                }
                 tabular
               >
-                {content.length} / 1000
+                {cleanedContent.length > 0 && cleanedContent.length < 5
+                  ? `최소 5자 필요 · ${content.length} / 1000`
+                  : `${content.length} / 1000`}
               </AppText>
             </View>
             <TextInput

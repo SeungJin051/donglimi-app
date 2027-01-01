@@ -80,6 +80,49 @@ const LICENSES = [
     licenseUrl:
       'https://github.com/software-mansion/react-native-reanimated/blob/main/LICENSE',
   },
+  {
+    name: 'Algolia Search',
+    license: 'MIT License',
+    description: 'Fast and relevant full-text search client for JavaScript',
+    licenseUrl:
+      'https://github.com/algolia/algoliasearch-client-javascript/blob/main/LICENSE',
+  },
+  {
+    name: 'React Native Google Mobile Ads',
+    license: 'Apache License 2.0',
+    description: 'Google AdMob integration for React Native',
+    licenseUrl:
+      'https://github.com/invertase/react-native-google-mobile-ads/blob/main/LICENSE',
+  },
+  {
+    name: 'React Native WebView',
+    license: 'MIT License',
+    description: 'Modern, cross-platform WebView for React Native',
+    licenseUrl:
+      'https://github.com/react-native-webview/react-native-webview/blob/master/LICENSE',
+  },
+  {
+    name: 'Gorhom Bottom Sheet',
+    license: 'MIT License',
+    description: 'Performant interactive bottom sheet for React Native',
+    licenseUrl:
+      'https://github.com/gorhom/react-native-bottom-sheet/blob/master/LICENSE',
+  },
+  {
+    name: 'React Native Gesture Handler',
+    license: 'MIT License',
+    description:
+      'Declarative API exposing platform native touch and gesture system',
+    licenseUrl:
+      'https://github.com/software-mansion/react-native-gesture-handler/blob/main/LICENSE',
+  },
+  {
+    name: 'React Native Toast Message',
+    license: 'MIT License',
+    description: 'Animated toast message component for React Native',
+    licenseUrl:
+      'https://github.com/calintamas/react-native-toast-message/blob/main/LICENSE',
+  },
 ] as const
 
 export default function OpenSourceLicensesScreen() {
@@ -95,7 +138,8 @@ export default function OpenSourceLicensesScreen() {
 
       <ScrollView
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 36 }}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.isDark ? 'white' : 'black'}
       >
         <AppText
           variant="body14"
