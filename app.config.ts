@@ -1,23 +1,27 @@
 import type { ExpoConfig } from 'expo/config'
 
+const googleServicesEnv = process.env.GOOGLE_SERVICES_JSON?.trim()
+const isGoogleServicesFilePath = Boolean(
+  googleServicesEnv &&
+    (googleServicesEnv.startsWith('/') || googleServicesEnv.startsWith('.')) &&
+    googleServicesEnv.endsWith('.json')
+)
+const resolvedGoogleServicesFile = isGoogleServicesFilePath
+  ? googleServicesEnv
+  : './google-services.json'
+
 const config: ExpoConfig = {
   name: '동리미',
   slug: 'donglimi-app',
-  version: '1.8',
-  orientation: 'portrait',
+  version: '2.0.0',
+  orientation: 'default',
   icon: './src/assets/images/icon.png',
   scheme: 'donglimiapp',
   userInterfaceStyle: 'automatic',
-  newArchEnabled: true,
-  splash: {
-    image: './src/assets/images/splash.png',
-    resizeMode: 'contain',
-    backgroundColor: '#3182F6',
-  },
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.seungjin051.donglimiapp',
-    buildNumber: '49',
+    buildNumber: '50',
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSAppTransportSecurity: {
@@ -29,19 +33,18 @@ const config: ExpoConfig = {
         },
       },
     },
-    jsEngine: 'jsc',
   },
   android: {
-    versionCode: 49,
-    googleServicesFile: './google-services.json',
+    versionCode: 50,
+    ...(resolvedGoogleServicesFile
+      ? { googleServicesFile: resolvedGoogleServicesFile }
+      : {}),
     adaptiveIcon: {
       foregroundImage: './src/assets/images/adaptive-icon.png',
-      backgroundColor: '#ffffff',
+      backgroundColor: '#FFFFFF',
     },
-    edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
     package: 'com.seungjin051.donglimiapp',
-    jsEngine: 'hermes',
   },
   web: {
     bundler: 'metro',
@@ -52,10 +55,35 @@ const config: ExpoConfig = {
     'expo-router',
     'expo-web-browser',
     [
+      'expo-splash-screen',
+      {
+        image: './src/assets/images/splash.png',
+        imageWidth: 160,
+        resizeMode: 'contain',
+        backgroundColor: '#FFFFFF',
+        dark: {
+          image: './src/assets/images/splash.png',
+          backgroundColor: '#0D0E0F',
+        },
+      },
+    ],
+    [
+      'expo-font',
+      {
+        fonts: [
+          './src/assets/fonts/Pretendard-Regular.otf',
+          './src/assets/fonts/Pretendard-Medium.otf',
+          './src/assets/fonts/Pretendard-SemiBold.otf',
+          './src/assets/fonts/Pretendard-Bold.otf',
+          './src/assets/fonts/Pretendard-ExtraBold.otf',
+        ],
+      },
+    ],
+    [
       'expo-notifications',
       {
         icon: './src/assets/images/icon.png',
-        color: '#3182F6',
+        color: '#1B64DA',
       },
     ],
     [
@@ -84,17 +112,18 @@ const config: ExpoConfig = {
     typedRoutes: true,
   },
   extra: {
-    LATEST_STORE_VERSION: '1.7',
+    LATEST_STORE_VERSION: '2.0.0',
     EXPO_PUBLIC_IOS_BANNER_AD_UNIT: process.env.EXPO_PUBLIC_IOS_BANNER_AD_UNIT,
     EXPO_PUBLIC_IOS_INTERSTITIAL_AD_UNIT:
       process.env.EXPO_PUBLIC_IOS_INTERSTITIAL_AD_UNIT,
+    EXPO_PUBLIC_IOS_APP_OPEN_AD_UNIT:
+      process.env.EXPO_PUBLIC_IOS_APP_OPEN_AD_UNIT,
     EXPO_PUBLIC_ANDROID_BANNER_AD_UNIT:
       process.env.EXPO_PUBLIC_ANDROID_BANNER_AD_UNIT,
     EXPO_PUBLIC_ANDROID_INTERSTITIAL_AD_UNIT:
       process.env.EXPO_PUBLIC_ANDROID_INTERSTITIAL_AD_UNIT,
-    EXPO_PUBLIC_IOS_NATIVE_AD_UNIT: process.env.EXPO_PUBLIC_IOS_NATIVE_AD_UNIT,
-    EXPO_PUBLIC_ANDROID_NATIVE_AD_UNIT:
-      process.env.EXPO_PUBLIC_ANDROID_NATIVE_AD_UNIT,
+    EXPO_PUBLIC_ANDROID_APP_OPEN_AD_UNIT:
+      process.env.EXPO_PUBLIC_ANDROID_APP_OPEN_AD_UNIT,
     EXPO_PUBLIC_ALGOLIA_APPLICATION_ID:
       process.env.EXPO_PUBLIC_ALGOLIA_APPLICATION_ID,
     EXPO_PUBLIC_ALGOLIA_SEARCH_ONLY_API_KEY:

@@ -1,1 +1,1 @@
-export * from './SettingItem'
+export { default } from './SettingContent'

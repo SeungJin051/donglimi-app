@@ -1,1 +1,0 @@
-export { TabScreenHeader } from './TabScreenHeader'

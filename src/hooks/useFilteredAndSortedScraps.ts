@@ -1,62 +1,36 @@
 import { useMemo } from 'react'
 
-import { NOTIFICATION_KEYWORDS } from '@/constants/keyword'
-import { Scrap } from '@/store/scrapStore'
+import type { Scrap } from '@/store/scrapStore'
 import { getTimeMs } from '@/utils/dateUtils'
 
-type SortOption = 'latest' | 'oldest'
-
-interface UseFilteredAndSortedScrapsProps {
-  scraps: Scrap[]
-  sortBy: SortOption
-  selectedKeywords: Set<string>
-}
-
-export const useFilteredAndSortedScraps = ({
-  scraps,
-  sortBy,
-  selectedKeywords,
-}: UseFilteredAndSortedScrapsProps) => {
+export function useFilteredAndSortedScraps(
+  scraps: Scrap[],
+  selectedDepartment: string | null,
+  sortOrder: 'latest' | 'oldest',
+  searchQuery = ''
+): Scrap[] {
   return useMemo(() => {
-    let result = [...scraps]
+    const q = searchQuery.trim().toLowerCase()
 
-    // 키워드 필터링
-    if (selectedKeywords.size > 0) {
-      result = result.filter((scrap) =>
-        Array.from(selectedKeywords).some((keywordKey) => {
-          // '기타' 키워드인 경우 특별 처리
-          if (keywordKey === 'etc') {
-            // tags에 다른 키워드가 없는 경우만 포함
-            return !Object.entries(NOTIFICATION_KEYWORDS)
-              .filter(([key]) => key !== 'etc')
-              .some(([, value]) =>
-                value.keywords.some((kw) => scrap.notice.tags.includes(kw))
-              )
-          }
+    const filtered = scraps.filter((item) => {
+      if (selectedDepartment && item.notice.department !== selectedDepartment) {
+        return false
+      }
+      if (q) {
+        const titleMatch = item.notice.title?.toLowerCase().includes(q)
+        const deptMatch = item.notice.department?.toLowerCase().includes(q)
+        const tagMatch = item.notice.tags?.some((t) =>
+          t.toLowerCase().includes(q)
+        )
+        return Boolean(titleMatch || deptMatch || tagMatch)
+      }
+      return true
+    })
 
-          const keywordData =
-            NOTIFICATION_KEYWORDS[
-              keywordKey as keyof typeof NOTIFICATION_KEYWORDS
-            ]
-          // 해당 키워드 카테고리의 keywords 배열 중 하나라도 태그에 포함되어 있는지 확인
-          return keywordData.keywords.some((kw) =>
-            scrap.notice.tags.includes(kw)
-          )
-        })
-      )
-    }
-
-    // 정렬
-    if (sortBy === 'latest') {
-      result.sort(
-        (a, b) => getTimeMs(b.notice.saved_at) - getTimeMs(a.notice.saved_at)
-      )
-    } else if (sortBy === 'oldest') {
-      result.sort(
-        (a, b) => getTimeMs(a.notice.saved_at) - getTimeMs(b.notice.saved_at)
-      )
-    }
-
-    return result
-  }, [scraps, sortBy, selectedKeywords])
+    return [...filtered].sort((a, b) => {
+      const timeA = getTimeMs(a.notice.saved_at) || a.scrapedAt || 0
+      const timeB = getTimeMs(b.notice.saved_at) || b.scrapedAt || 0
+      return sortOrder === 'latest' ? timeB - timeA : timeA - timeB
+    })
+  }, [scraps, selectedDepartment, sortOrder, searchQuery])
 }

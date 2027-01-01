@@ -19,113 +19,17 @@ import { mapFirestoreDocToNotice } from '@/utils/noticeMappers'
 type FetchNoticesPageResult = {
   notices: Notice[]
   lastVisible?: QueryDocumentSnapshot<DocumentData>
-  nextOffset?: number
+  usedFallback?: boolean
 }
 
-type PageParam = QueryDocumentSnapshot<DocumentData> | number | undefined
-
-/** 카테고리별 1회 조회 캐시 (복합 인덱스 없이 equality만 사용할 때) */
-const categoryNoticeCache = new Map<string, Notice[]>()
-const categoryUsesOffsetFallback = new Set<string>()
-
-function sortNoticesBySavedAtDesc(notices: Notice[]) {
-  return [...notices].sort(
-    (a, b) => b.saved_at.toMillis() - a.saved_at.toMillis()
-  )
-}
-
-function isMissingIndexError(error: unknown) {
-  if (!error || typeof error !== 'object') return false
-  const code = (error as { code?: string }).code
-  const message = (error as { message?: string }).message ?? ''
-  return (
-    code === 'failed-precondition' && message.toLowerCase().includes('index')
-  )
-}
-
-async function fetchAllNoticesPage({
-  pageParam,
-  limitCount,
-}: {
-  pageParam?: QueryDocumentSnapshot<DocumentData>
-  limitCount: number
-}): Promise<FetchNoticesPageResult> {
-  const firestoreDb = requireDb()
-  const noticesRef = collection(firestoreDb, 'notices')
-  const base = query(noticesRef, orderBy('saved_at', 'desc'))
-  const q = pageParam
-    ? query(base, startAfter(pageParam), limit(limitCount))
-    : query(base, limit(limitCount))
-
-  const snap = await getDocs(q)
-  const docs = snap.docs
-  const notices = docs.map(mapFirestoreDocToNotice)
-  const lastVisible = docs.length > 0 ? docs[docs.length - 1] : undefined
-
-  return { notices, lastVisible }
-}
-
-async function fetchCategoryNoticesWithIndex({
-  pageParam,
-  category,
-  limitCount,
-}: {
-  pageParam?: QueryDocumentSnapshot<DocumentData>
-  category: string
-  limitCount: number
-}): Promise<FetchNoticesPageResult> {
-  const firestoreDb = requireDb()
-  const noticesRef = collection(firestoreDb, 'notices')
-  const base = query(
-    noticesRef,
-    where('department', '==', category),
-    orderBy('saved_at', 'desc')
-  )
-  const q = pageParam
-    ? query(base, startAfter(pageParam), limit(limitCount))
-    : query(base, limit(limitCount))
-
-  const snap = await getDocs(q)
-  const docs = snap.docs
-  const notices = docs.map(mapFirestoreDocToNotice)
-  const lastVisible = docs.length > 0 ? docs[docs.length - 1] : undefined
-
-  return { notices, lastVisible }
-}
-
-async function fetchCategoryNoticesWithoutIndex({
-  pageParam,
-  category,
-  limitCount,
-}: {
-  pageParam?: number
-  category: string
-  limitCount: number
-}): Promise<FetchNoticesPageResult> {
-  const offset = pageParam ?? 0
-
-  if (offset === 0) {
-    categoryNoticeCache.delete(category)
+function getNoticeTimestampMs(notice: Notice): number {
+  const saved = notice.saved_at
+  if (!saved) return 0
+  if (typeof saved === 'object' && 'seconds' in saved) {
+    return (saved.seconds ?? 0) * 1000
   }
-
-  if (!categoryNoticeCache.has(category)) {
-    const firestoreDb = requireDb()
-    const noticesRef = collection(firestoreDb, 'notices')
-    const snap = await getDocs(
-      query(noticesRef, where('department', '==', category))
-    )
-    const sorted = sortNoticesBySavedAtDesc(
-      snap.docs.map(mapFirestoreDocToNotice)
-    )
-    categoryNoticeCache.set(category, sorted)
-  }
-
-  const all = categoryNoticeCache.get(category) ?? []
-  const notices = all.slice(offset, offset + limitCount)
-  const nextOffset =
-    offset + limitCount < all.length ? offset + limitCount : undefined
-
-  return { notices, nextOffset }
+  const parsed = new Date(saved as string | number | Date).getTime()
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
 const fetchNoticesPage = async ({
@@ -133,50 +37,48 @@ const fetchNoticesPage = async ({
   category,
   limitCount,
 }: {
-  pageParam?: PageParam
+  pageParam?: QueryDocumentSnapshot<DocumentData>
   category?: string
   limitCount: number
 }): Promise<FetchNoticesPageResult> => {
-  if (!category) {
-    return fetchAllNoticesPage({
-      pageParam: pageParam as QueryDocumentSnapshot<DocumentData> | undefined,
-      limitCount,
-    })
-  }
+  const firestoreDb = requireDb()
+  const noticesRef = collection(firestoreDb, 'notices')
 
-  const useOffsetFallback =
-    typeof pageParam === 'number' || categoryUsesOffsetFallback.has(category)
+  const base = category
+    ? query(
+        noticesRef,
+        where('department', '==', category),
+        orderBy('saved_at', 'desc')
+      )
+    : query(noticesRef, orderBy('saved_at', 'desc'))
 
-  if (useOffsetFallback) {
-    return fetchCategoryNoticesWithoutIndex({
-      pageParam: typeof pageParam === 'number' ? pageParam : undefined,
-      category,
-      limitCount,
-    })
-  }
+  const q = pageParam
+    ? query(base, startAfter(pageParam), limit(limitCount))
+    : query(base, limit(limitCount))
 
   try {
-    return await fetchCategoryNoticesWithIndex({
-      pageParam: pageParam as QueryDocumentSnapshot<DocumentData> | undefined,
-      category,
-      limitCount,
-    })
-  } catch (error) {
-    if (!isMissingIndexError(error)) {
-      throw error
+    const snap = await getDocs(q)
+    const docs = snap.docs
+    const notices = docs.map(mapFirestoreDocToNotice)
+    const lastVisible = docs.length > 0 ? docs[docs.length - 1] : undefined
+
+    return { notices, lastVisible, usedFallback: false }
+  } catch (err) {
+    // 복합 인덱스(department + saved_at)가 아직 생성 중이거나 없을 때 단일 필드 조회 + 클라이언트 정렬로 자동 폴백
+    const code = (err as { code?: string })?.code
+    if (category && code === 'failed-precondition' && !pageParam) {
+      const fallbackQuery = query(
+        noticesRef,
+        where('department', '==', category),
+        limit(Math.max(limitCount * 5, 60))
+      )
+      const fallbackSnap = await getDocs(fallbackQuery)
+      const notices = fallbackSnap.docs
+        .map(mapFirestoreDocToNotice)
+        .sort((a, b) => getNoticeTimestampMs(b) - getNoticeTimestampMs(a))
+      return { notices, lastVisible: undefined, usedFallback: true }
     }
-
-    console.warn(
-      '[notices] department+saved_at 인덱스가 없어 equality 쿼리로 대체합니다.',
-      category
-    )
-    categoryUsesOffsetFallback.add(category)
-
-    return fetchCategoryNoticesWithoutIndex({
-      pageParam: undefined,
-      category,
-      limitCount,
-    })
+    throw err
   }
 }
 
@@ -188,14 +90,16 @@ export const useFetchNotices = (limitCount = 10) => {
     queryKey: ['notices', 'list', categoryKey, limitCount],
     queryFn: async ({ pageParam }) =>
       fetchNoticesPage({
-        pageParam: pageParam as PageParam,
+        pageParam: pageParam as QueryDocumentSnapshot<DocumentData> | undefined,
         category: selectedCategory || undefined,
         limitCount,
       }),
-    initialPageParam: undefined as PageParam,
+    initialPageParam: undefined as
+      | QueryDocumentSnapshot<DocumentData>
+      | undefined,
     getNextPageParam: (lastPage) => {
+      if (lastPage.usedFallback) return undefined
       if (lastPage.notices.length < limitCount) return undefined
-      if (lastPage.nextOffset != null) return lastPage.nextOffset
       return lastPage.lastVisible
     },
     staleTime: 10 * 60 * 1000,

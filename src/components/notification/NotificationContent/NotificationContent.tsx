@@ -1,219 +1,273 @@
-import { useState, useCallback } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { Ionicons } from '@expo/vector-icons'
+import * as Notifications from 'expo-notifications'
+import { useRouter } from 'expo-router'
 import {
-  View,
-  Text,
-  TouchableOpacity,
   ActivityIndicator,
-  FlatList,
   Alert,
+  FlatList,
+  RefreshControl,
+  TouchableOpacity,
+  View,
 } from 'react-native'
 
 import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
-import { COLORS } from '@/constants/colors'
-import useFetchNotification from '@/hooks/useFetchNotification'
-import { PushNotificationItem } from '@/types/notification.type'
+import { NotificationItem } from '@/components/notification/NotificationItem/NotificationItem'
+import {
+  AppText,
+  SegmentedControl,
+  SkeletonCard,
+  StateView,
+} from '@/components/ui/primitives'
+import { useFetchNotification } from '@/hooks/useFetchNotification'
+import { useNetworkGuard } from '@/hooks/useNetworkGuard'
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
+import { pressOpacity, useTheme } from '@/theme'
+import type { PushNotificationItem } from '@/types/notification.type'
+import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
-import { NotificaitonItem } from '../NotificaitonItem/NotificaitonItem'
+type NotificationTab = 'all' | 'unread'
 
-export const NotificationContent = () => {
-  const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all')
+export function NotificationContent() {
+  const { theme } = useTheme()
+  const router = useRouter()
+  const { ensureOnline } = useNetworkGuard()
+  const { readingMaxWidth, isTabletOrFoldable } = useResponsiveLayout()
+  const [selectedTab, setSelectedTab] = useState<NotificationTab>('all')
+  const [refreshing, setRefreshing] = useState(false)
+
+  useEffect(() => {
+    Notifications.setBadgeCountAsync(0).catch(() => {})
+  }, [])
+
   const {
     items,
     loading,
     error,
+    unreadCount,
+    reload,
     markAsRead,
+    markAllAsRead,
     deleteNotification,
     deleteAllNotifications,
     loadMore,
     hasMore,
     loadingMore,
   } = useFetchNotification({
-    pageSize: 10,
+    pageSize: 15,
     realtime: false,
     filterUnread: selectedTab === 'unread',
   })
 
-  const isEmptyUnread = selectedTab === 'unread' && items.length === 0
-  const isEmptyAll = selectedTab === 'all' && items.length === 0
-
-  const handlePress = useCallback(
-    async (item: PushNotificationItem) => {
-      if (!item.read) {
-        await markAsRead(item.id)
-      }
-    },
-    [markAsRead]
+  const segmentOptions = useMemo(
+    () => [
+      { value: 'all' as const, label: '전체' },
+      { value: 'unread' as const, label: '안 읽음', badge: unreadCount },
+    ],
+    [unreadCount]
   )
 
-  const handleDelete = useCallback(
-    async (item: { id: string; title: string }) => {
+  const handleRefresh = useCallback(async () => {
+    if (!ensureOnline()) return
+    setRefreshing(true)
+    try {
+      await reload()
+    } finally {
+      setRefreshing(false)
+    }
+  }, [ensureOnline, reload])
+
+  const handleDeleteOne = useCallback(
+    async (id: string) => {
+      if (!ensureOnline()) return
       try {
-        await deleteNotification(item.id)
-      } catch (error) {
-        console.error('알림 삭제 실패:', error)
+        await deleteNotification(id)
+        showSuccessToast('알림을 삭제했어요')
+      } catch {
+        showInfoToast('알림 삭제에 실패했어요')
       }
     },
-    [deleteNotification]
+    [ensureOnline, deleteNotification]
   )
+
+  const handleMarkAllRead = useCallback(async () => {
+    if (unreadCount === 0) return
+    if (!ensureOnline()) return
+    await markAllAsRead()
+    Notifications.setBadgeCountAsync(0).catch(() => {})
+    showSuccessToast('모든 알림을 읽음 처리했어요')
+  }, [unreadCount, ensureOnline, markAllAsRead])
 
   const handleDeleteAll = useCallback(() => {
     if (items.length === 0) return
-
-    const tabName = selectedTab === 'all' ? '전체' : '안 읽은'
+    if (!ensureOnline()) return
     Alert.alert(
-      '알림 삭제',
-      `${tabName} 알림 ${items.length}개를 모두 삭제하시겠어요?`,
+      selectedTab === 'unread' ? '안 읽은 알림 전체 삭제' : '알림 전체 삭제',
+      '삭제한 알림은 복구할 수 없어요. 정말 모두 삭제할까요?',
       [
-        {
-          text: '취소',
-          style: 'cancel',
-        },
+        { text: '취소', style: 'cancel' },
         {
           text: '삭제',
           style: 'destructive',
           onPress: async () => {
             try {
               await deleteAllNotifications()
-            } catch (error) {
-              console.error('알림 전체 삭제 실패:', error)
-              Alert.alert('오류', '알림 삭제 중 문제가 발생했어요.')
+              showSuccessToast('알림을 모두 삭제했어요')
+            } catch {
+              showInfoToast('삭제 중 문제가 발생했어요')
             }
           },
         },
       ]
     )
-  }, [items.length, selectedTab, deleteAllNotifications])
+  }, [items.length, ensureOnline, selectedTab, deleteAllNotifications])
+
+  const renderItem = useCallback(
+    ({ item }: { item: PushNotificationItem }) => (
+      <NotificationItem
+        item={item}
+        onMarkRead={(id) => void markAsRead(id)}
+        onDelete={(id) => void handleDeleteOne(id)}
+      />
+    ),
+    [markAsRead, handleDeleteOne]
+  )
+
+  const keyExtractor = useCallback((item: PushNotificationItem) => item.id, [])
 
   return (
-    <View className="flex-1 bg-bg">
-      <View className="flex-row items-center justify-between px-4 py-3">
-        <View className="flex-row gap-2">
-          <TouchableOpacity
-            className={`rounded-full px-4 py-2 ${
-              selectedTab === 'all' ? 'bg-text-primary' : 'bg-surface'
-            }`}
-            onPress={() => setSelectedTab('all')}
-            activeOpacity={0.8}
-          >
-            <Text
-              className={`text-[14px] font-semibold ${
-                selectedTab === 'all' ? 'text-white' : 'text-text-secondary'
-              }`}
-            >
-              전체
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            className={`rounded-full px-4 py-2 ${
-              selectedTab === 'unread' ? 'bg-text-primary' : 'bg-surface'
-            }`}
-            onPress={() => setSelectedTab('unread')}
-            activeOpacity={0.8}
-          >
-            <Text
-              className={`text-[14px] font-semibold ${
-                selectedTab === 'unread' ? 'text-white' : 'text-text-secondary'
-              }`}
-            >
-              안 읽음
-            </Text>
-          </TouchableOpacity>
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
+      <View
+        className="flex-1"
+        style={
+          isTabletOrFoldable
+            ? { width: '100%', maxWidth: readingMaxWidth, alignSelf: 'center' }
+            : undefined
+        }
+      >
+        {/* 상단 배너 (알림이 있을 때만 표시) */}
+        {items.length > 0 && <CenterAdCard variant="compact" />}
+
+        {/* 세그먼트 + 일괄 액션 바 */}
+        <View className="px-4 pb-2.5 pt-3">
+          <SegmentedControl
+            options={segmentOptions}
+            value={selectedTab}
+            onChange={setSelectedTab}
+          />
+
+          {items.length > 0 && (
+            <View className="mt-2.5 flex-row items-center justify-between px-1">
+              <AppText
+                variant="caption12"
+                color={theme.text.alternative}
+                tabular
+              >
+                총 {items.length}개의 알림
+              </AppText>
+              <View className="flex-row items-center gap-3">
+                {unreadCount > 0 && (
+                  <TouchableOpacity
+                    onPress={() => void handleMarkAllRead()}
+                    activeOpacity={pressOpacity.icon}
+                  >
+                    <AppText
+                      variant="caption12SemiBold"
+                      color={theme.brand.strong}
+                    >
+                      모두 읽음
+                    </AppText>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  onPress={handleDeleteAll}
+                  activeOpacity={pressOpacity.icon}
+                >
+                  <AppText
+                    variant="caption12SemiBold"
+                    color={theme.text.alternative}
+                  >
+                    전체 삭제
+                  </AppText>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
-        {items.length > 0 && (
-          <TouchableOpacity
-            onPress={handleDeleteAll}
-            className="ml-2 h-9 w-9 items-center justify-center rounded-full bg-surface"
-            disabled={loading}
-          >
-            <Ionicons
-              name="trash-outline"
-              size={18}
-              color={loading ? COLORS.textDisabled : COLORS.textSecondary}
-            />
-          </TouchableOpacity>
+
+        {/* 리스트 */}
+        {loading && items.length === 0 ? (
+          <View className="pt-2">
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </View>
+        ) : error && items.length === 0 ? (
+          <StateView
+            icon="alert-circle-outline"
+            tone="urgent"
+            title="알림을 불러오지 못했어요"
+            description={error}
+            actionLabel="다시 시도"
+            onAction={() => void reload()}
+          />
+        ) : (
+          <FlatList
+            data={items}
+            renderItem={renderItem}
+            keyExtractor={keyExtractor}
+            contentContainerStyle={{
+              flexGrow: 1,
+              paddingTop: 4,
+              paddingBottom: 24,
+            }}
+            ListEmptyComponent={
+              <StateView
+                icon="notifications-off-outline"
+                tone="brand"
+                title={
+                  selectedTab === 'unread'
+                    ? '안 읽은 알림이 없어요'
+                    : '아직 도착한 알림이 없어요'
+                }
+                description={
+                  '학과 소식이나 실시간 푸시 키워드 공지가\n올라오면 바로 알려드릴게요.'
+                }
+                actionLabel="푸시 알림 설정하기"
+                onAction={() => router.push('/notification-setting')}
+              />
+            }
+            ListFooterComponent={
+              loadingMore ? (
+                <View className="items-center py-5">
+                  <ActivityIndicator size="small" color={theme.brand.normal} />
+                </View>
+              ) : undefined
+            }
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                tintColor={theme.brand.normal}
+                colors={[theme.brand.normal]}
+              />
+            }
+            onEndReached={() => {
+              if (hasMore && !loadingMore) void loadMore()
+            }}
+            onEndReachedThreshold={0.4}
+            removeClippedSubviews
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={7}
+            showsVerticalScrollIndicator
+            indicatorStyle={theme.isDark ? 'white' : 'black'}
+          />
         )}
       </View>
-
-      {items.length > 0 && (
-        <View>
-          <CenterAdCard />
-        </View>
-      )}
-
-      {loading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
-      ) : error ? (
-        <Text className="px-4 py-2 text-danger">{error}</Text>
-      ) : (
-        <>
-          {isEmptyUnread ? (
-            <View className="mx-4 items-center justify-center rounded-card bg-surface px-6 py-12">
-              <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-bg">
-                <Ionicons
-                  name="checkmark-done"
-                  size={26}
-                  color={COLORS.textTertiary}
-                />
-              </View>
-              <Text className="text-[17px] font-bold text-text-primary">
-                지금은 새 알림이 없어요
-              </Text>
-              <Text className="mt-2 text-center text-[14px] leading-5 text-text-tertiary">
-                중요한 학과 소식이 오면 잊지 않고 챙겨드릴게요.
-              </Text>
-            </View>
-          ) : isEmptyAll ? (
-            <View className="mx-4 items-center justify-center rounded-card bg-surface px-6 py-12">
-              <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-bg">
-                <Ionicons
-                  name="notifications-outline"
-                  size={26}
-                  color={COLORS.textTertiary}
-                />
-              </View>
-              <Text className="text-[17px] font-bold text-text-primary">
-                어떤 소식을 알려드릴까요?
-              </Text>
-              <Text className="mt-2 text-center text-[14px] leading-5 text-text-tertiary">
-                우측 상단 종 아이콘에서 관심 주제를 설정하면,
-                {'\n'}새 소식을 바로 알려드려요.
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              contentInsetAdjustmentBehavior="automatic"
-              data={items}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <NotificaitonItem
-                  items={[item]}
-                  onPress={() => handlePress(item)}
-                  onDelete={handleDelete}
-                />
-              )}
-              onEndReachedThreshold={0.6}
-              onEndReached={() => {
-                if (hasMore && !loadingMore) {
-                  loadMore()
-                }
-              }}
-              ListFooterComponent={
-                loadingMore ? (
-                  <View className="py-4">
-                    <ActivityIndicator size="small" color={COLORS.primary} />
-                  </View>
-                ) : null
-              }
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 24 }}
-            />
-          )}
-        </>
-      )}
     </View>
   )
 }

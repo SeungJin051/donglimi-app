@@ -1,39 +1,65 @@
-import React, { Component } from 'react'
+import React, { Component, ErrorInfo, ReactNode } from 'react'
 
+import { Ionicons } from '@expo/vector-icons'
+import { Text, TouchableOpacity, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-type Props = {
-  children: React.ReactNode
+import { devWarn } from '@/utils/security'
+
+interface Props {
+  children: ReactNode
 }
 
-type State = {
+interface State {
   hasError: boolean
 }
 
-// 에러 경계 컴포넌트
 export class ErrorBoundary extends Component<Props, State> {
-  constructor(props: Props) {
-    super(props)
-    this.state = { hasError: false }
+  public state: State = {
+    hasError: false,
   }
 
-  static getDerivedStateFromError() {
-    // 다음 렌더링에서 폴백 UI가 보이도록 상태를 업데이트
+  public static getDerivedStateFromError(): State {
     return { hasError: true }
   }
 
-  componentDidCatch(error: Error) {
-    console.error('App Error Boundary caught an error:', error)
+  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    devWarn('[ErrorBoundary] Uncaught error:', error.message, errorInfo)
   }
 
-  render() {
+  private handleReset = () => {
+    this.setState({ hasError: false })
+  }
+
+  public render() {
     if (this.state.hasError) {
-      // 에러 발생 시 최소한의 UI만 렌더링 (앱의 완전한 크래시 방지)
-      // 또는 여기에 "오류가 발생했습니다" 같은 공통 UI를 넣을 수 있습니다.
-      return <GestureHandlerRootView style={{ flex: 1 }} />
+      return (
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          <View className="flex-1 items-center justify-center bg-[#F6F7F9] px-8">
+            <View className="mb-4 h-16 w-16 items-center justify-center rounded-full bg-[#FDF3F4]">
+              <Ionicons name="alert-circle-outline" size={34} color="#C81E32" />
+            </View>
+            <Text className="text-center text-lg font-bold text-[#111827]">
+              잠시 문제가 발생했어요
+            </Text>
+            <Text className="mt-2 text-center text-sm leading-5 text-[#6B7280]">
+              일시적인 화면 오류가 발생했어요.{'\n'}아래 버튼을 눌러 다시 시도해
+              주세요.
+            </Text>
+            <TouchableOpacity
+              onPress={this.handleReset}
+              activeOpacity={0.85}
+              className="mt-6 rounded-2xl bg-[#0F4BB5] px-6 py-3.5"
+            >
+              <Text className="text-base font-semibold text-white">
+                다시 시도하기
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </GestureHandlerRootView>
+      )
     }
 
-    // 에러가 없으면 자식 컴포넌트 렌더링
     return this.props.children
   }
 }

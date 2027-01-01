@@ -11,22 +11,20 @@ interface SearchState {
   clearHistory: () => void
 }
 
+const MAX_SEARCH_HISTORY = 15
+
 export const useSearchStore = create<SearchState>()(
   persist(
     (set) => ({
       searchHistory: [],
       addHistory: (searchTerm) => {
-        // 빈 문자열은 추가하지 않음
-        if (!searchTerm.trim()) return
+        const cleaned = searchTerm.trim()
+        if (!cleaned) return
 
         set((state) => {
-          // 이미 검색 기록에 있다면 추가하지 않음
-          if (state.searchHistory.includes(searchTerm)) {
-            return state // 상태 변경 없음
-          }
-
-          // 최신 검색어가 맨 앞에 오도록
-          return { searchHistory: [searchTerm, ...state.searchHistory] }
+          const deduped = state.searchHistory.filter((item) => item !== cleaned)
+          const next = [cleaned, ...deduped].slice(0, MAX_SEARCH_HISTORY)
+          return { searchHistory: next }
         })
       },
       removeHistory: (searchTerm) => {

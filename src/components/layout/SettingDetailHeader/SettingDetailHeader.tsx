@@ -1,24 +1,53 @@
+import React from 'react'
+
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { TouchableOpacity, Text, View } from 'react-native'
+import { TouchableOpacity, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { COLORS } from '@/constants/colors'
+import { AppText } from '@/components/ui/primitives'
+import { pressOpacity, tabHeaderLayout, useTheme } from '@/theme'
 
 interface SettingDetailHeaderProps {
   title: string
 }
 
-export default function SettingDetailHeader({
-  title,
-}: SettingDetailHeaderProps) {
+export function SettingDetailHeader({ title }: SettingDetailHeaderProps) {
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
   const router = useRouter()
 
   return (
-    <View className="flex-row items-center gap-3 bg-surface px-4 pb-3">
-      <TouchableOpacity onPress={() => router.back()}>
-        <Ionicons name="arrow-back" size={24} color={COLORS.textPrimary} />
-      </TouchableOpacity>
-      <Text className="text-[22px] font-bold text-text-primary">{title}</Text>
+    <View
+      style={{
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
+        paddingBottom: 8,
+        paddingHorizontal: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
+      }}
+    >
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) router.back()
+            else router.replace('/(tabs)')
+          }}
+          activeOpacity={pressOpacity.icon}
+          className="h-9 w-9 items-center justify-center rounded-xl"
+          accessibilityLabel="뒤로 가기"
+        >
+          <Ionicons name="chevron-back" size={24} color={theme.text.strong} />
+        </TouchableOpacity>
+        <AppText variant="body16Bold" color={theme.text.strong}>
+          {title}
+        </AppText>
+        <View className="h-9 w-9" />
+      </View>
     </View>
   )
 }

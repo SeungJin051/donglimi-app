@@ -7,21 +7,20 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "channel": "development"
+      "channel": "development",
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
-      "channel": "preview"
+      "channel": "preview",
+      "environment": "preview"
     },
     "production": {
       "channel": "production",
-      "env": {
-        "GOOGLE_SERVICES_JSON": "@GOOGLE_SERVICES_JSON"
-      },
+      "environment": "production",
       "ios": {
         "resourceClass": "m-medium",
         "image": "latest",
-        "scheme": "donglimiapp",
         "buildConfiguration": "Release",
         "credentialsSource": "remote"
       }

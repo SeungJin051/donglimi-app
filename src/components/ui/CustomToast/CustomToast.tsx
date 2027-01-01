@@ -1,89 +1,88 @@
-import { MaterialIcons } from '@expo/vector-icons'
-import { View, ViewStyle, TextStyle } from 'react-native'
-import { BaseToast, BaseToastProps } from 'react-native-toast-message'
+import React from 'react'
 
-import { COLORS } from '@/constants/colors'
+import { Ionicons } from '@expo/vector-icons'
+import { View } from 'react-native'
+import { ToastConfig, ToastConfigParams } from 'react-native-toast-message'
 
-// 공통 토스트 스타일 (밝은 카드 + 부드러운 그림자)
-const toastStyle: ViewStyle = {
-  borderLeftWidth: 0,
-  backgroundColor: COLORS.surface,
-  height: 64,
-  borderRadius: 16,
-  shadowColor: '#000',
-  shadowOffset: { width: 0, height: 6 },
-  shadowOpacity: 0.08,
-  shadowRadius: 16,
-  elevation: 6,
-  marginHorizontal: 16,
-  padding: 8,
-}
+import { AppText } from '@/components/ui/primitives'
+import { darkTheme, lightTheme, radius, useTheme } from '@/theme'
 
-const contentContainerStyle: ViewStyle = {
-  paddingHorizontal: 14,
-  paddingVertical: 12,
-  justifyContent: 'center',
-}
+function ToastCard({
+  icon,
+  tone,
+  text1,
+  text2,
+}: {
+  icon: keyof typeof Ionicons.glyphMap
+  tone: 'eligible' | 'urgent' | 'info'
+  text1?: string
+  text2?: string
+}) {
+  const { isDark } = useTheme()
+  // 현재 앱 테마의 반대 톤을 사용해 라이트 모드에서는 다크 토스트, 다크 모드에서는 라이트 토스트를 표시
+  const invertedTheme = isDark ? lightTheme : darkTheme
+  const statusPair = invertedTheme.status[tone]
+  const surfaceBg = isDark ? '#FFFFFF' : '#181B20'
 
-const text1Style: TextStyle = {
-  fontSize: 15,
-  fontWeight: '600',
-  color: COLORS.textPrimary,
-  letterSpacing: -0.3,
-}
-
-const text2Style: TextStyle = {
-  fontSize: 13,
-  fontWeight: '400',
-  color: COLORS.textTertiary,
-  marginTop: 2,
-}
-
-const iconCircle = (backgroundColor: string): ViewStyle => ({
-  width: 24,
-  height: 24,
-  borderRadius: 12,
-  backgroundColor,
-  justifyContent: 'center',
-  alignItems: 'center',
-  marginLeft: 12,
-  alignSelf: 'center',
-})
-
-// 성공 토스트 커스텀 컴포넌트
-export const SuccessToast = (props: BaseToastProps) => (
-  <BaseToast
-    {...props}
-    style={toastStyle}
-    contentContainerStyle={contentContainerStyle}
-    text1Style={text1Style}
-    text2Style={text2Style}
-    renderLeadingIcon={() => (
-      <View style={iconCircle(COLORS.success)}>
-        <MaterialIcons name="check" size={14} color="#FFFFFF" />
+  return (
+    <View
+      className="mx-4 flex-row items-center px-4 py-3"
+      style={{
+        backgroundColor: surfaceBg,
+        borderRadius: radius.lg,
+        maxWidth: 420,
+        width: '92%',
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: isDark ? 0.24 : 0.18,
+        shadowRadius: 16,
+        elevation: 8,
+      }}
+    >
+      <View
+        className="mr-3 h-7 w-7 items-center justify-center rounded-full"
+        style={{ backgroundColor: statusPair.bg }}
+      >
+        <Ionicons name={icon} size={17} color={statusPair.text} />
       </View>
-    )}
-  />
-)
-
-// 정보 토스트 커스텀 컴포넌트
-export const InfoToast = (props: BaseToastProps) => (
-  <BaseToast
-    {...props}
-    style={toastStyle}
-    contentContainerStyle={contentContainerStyle}
-    text1Style={text1Style}
-    text2Style={text2Style}
-    renderLeadingIcon={() => (
-      <View style={iconCircle(COLORS.primary)}>
-        <MaterialIcons name="info-outline" size={14} color="#FFFFFF" />
+      <View className="flex-1">
+        {text1 && (
+          <AppText variant="body14Bold" color={invertedTheme.text.strong}>
+            {text1}
+          </AppText>
+        )}
+        {text2 && (
+          <AppText
+            variant="caption12"
+            color={invertedTheme.text.alternative}
+            className="mt-0.5"
+          >
+            {text2}
+          </AppText>
+        )}
       </View>
-    )}
-  />
-)
+    </View>
+  )
+}
 
-// 토스트 설정 객체
-export const toastConfig = {
-  success: SuccessToast,
-  info: InfoToast,
+export const toastConfig: ToastConfig = {
+  success: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard
+      icon="checkmark-circle"
+      tone="eligible"
+      text1={text1}
+      text2={text2}
+    />
+  ),
+  error: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard icon="alert-circle" tone="urgent" text1={text1} text2={text2} />
+  ),
+  info: ({ text1, text2 }: ToastConfigParams<unknown>) => (
+    <ToastCard
+      icon="information-circle"
+      tone="info"
+      text1={text1}
+      text2={text2}
+    />
+  ),
 }

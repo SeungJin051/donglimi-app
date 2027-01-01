@@ -1,34 +1,54 @@
+import React from 'react'
+
 import { Ionicons } from '@expo/vector-icons'
-import { router } from 'expo-router'
-import { View, Platform, TouchableOpacity, Text } from 'react-native'
+import { useRouter } from 'expo-router'
+import { TouchableOpacity, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { COLORS } from '@/constants/colors'
+import { AppText } from '@/components/ui/primitives'
+import { pressOpacity, tabHeaderLayout, useTheme } from '@/theme'
 
-export default function NotificationSettingHeader() {
-  const { top } = useSafeAreaInsets()
+interface NotificationSettingHeaderProps {
+  title?: string
+}
+
+export function NotificationSettingHeader({
+  title = '알림 구독 설정',
+}: NotificationSettingHeaderProps) {
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
+  const router = useRouter()
 
   return (
     <View
       style={{
-        paddingTop: (Platform.OS === 'android' ? top + 10 : top) || top,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: COLORS.surface,
-        paddingHorizontal: 16,
+        backgroundColor: theme.background.layer1,
+        paddingTop: insets.top + 4,
         paddingBottom: 8,
+        paddingHorizontal: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.line.normal,
       }}
     >
-      <View className="flex-1">
-        <View className="flex-row items-center gap-3">
-          <TouchableOpacity onPress={() => router.back()}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.textPrimary} />
-          </TouchableOpacity>
-          <Text className="text-[22px] font-bold text-text-primary">
-            알림 설정
-          </Text>
-        </View>
+      <View
+        className="flex-row items-center justify-between"
+        style={{ height: tabHeaderLayout.rowHeight }}
+      >
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) router.back()
+            else router.replace('/(tabs)')
+          }}
+          activeOpacity={pressOpacity.icon}
+          className="h-9 w-9 items-center justify-center rounded-xl"
+          accessibilityLabel="뒤로 가기"
+        >
+          <Ionicons name="chevron-back" size={24} color={theme.text.strong} />
+        </TouchableOpacity>
+        <AppText variant="body16Bold" color={theme.text.strong}>
+          {title}
+        </AppText>
+        <View className="h-9 w-9" />
       </View>
     </View>
   )

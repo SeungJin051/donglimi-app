@@ -1,51 +1,108 @@
-import React, { useRef } from 'react'
+import React, { useRef, useState } from 'react'
 
-import Constants from 'expo-constants'
 import { Platform, View } from 'react-native'
 import {
   BannerAd,
   BannerAdSize,
-  TestIds,
   useForeground,
 } from 'react-native-google-mobile-ads'
 
-// 환경별 광고 단위 ID
-const CONFIG_AD_UNIT_ID =
-  Platform.OS === 'ios'
-    ? Constants.expoConfig?.extra?.EXPO_PUBLIC_IOS_BANNER_AD_UNIT
-    : Constants.expoConfig?.extra?.EXPO_PUBLIC_ANDROID_BANNER_AD_UNIT
+import { AppText } from '@/components/ui/primitives'
+import { radius, useTheme } from '@/theme'
+import { getBannerAdUnitId } from '@/utils/adUnits'
+import { devWarn } from '@/utils/security'
 
-const AD_UNIT_ID =
-  __DEV__ || !CONFIG_AD_UNIT_ID ? TestIds.ADAPTIVE_BANNER : CONFIG_AD_UNIT_ID
+interface CenterAdCardProps {
+  variant?: 'compact' | 'inline-card'
+}
 
-export const CenterAdCard = () => {
+export const CenterAdCard = React.memo(function CenterAdCard({
+  variant = 'compact',
+}: CenterAdCardProps) {
+  const { theme } = useTheme()
   const bannerRef = useRef<BannerAd>(null)
+  const [hasError, setHasError] = useState(false)
+  const adUnitId = getBannerAdUnitId()
 
   useForeground(() => {
-    if (Platform.OS === 'ios') {
+    if (Platform.OS === 'ios' && adUnitId && !hasError) {
       bannerRef.current?.load()
     }
   })
 
-  if (!AD_UNIT_ID) {
-    console.warn(
-      '배너 광고 단위 ID가 설정되지 않아 배너를 렌더링하지 않습니다.'
-    )
+  if (!adUnitId || hasError) {
     return null
   }
 
+  if (variant === 'inline-card') {
+    return (
+      <View
+        className="px-5 py-4"
+        style={{
+          backgroundColor: theme.background.canvas,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.line.neutral,
+        }}
+      >
+        <View
+          className="overflow-hidden"
+          style={{
+            backgroundColor: theme.background.layer2,
+            borderRadius: radius.md,
+          }}
+        >
+          <View className="flex-row items-center justify-between px-3.5 pb-1 pt-2.5">
+            <AppText variant="caption10Bold" color={theme.text.alternative}>
+              AD
+            </AppText>
+            <AppText variant="caption12" color={theme.text.disable}>
+              스폰서
+            </AppText>
+          </View>
+          <View className="items-center justify-center pb-2.5 pt-1">
+            <BannerAd
+              ref={bannerRef}
+              unitId={adUnitId}
+              size={BannerAdSize.MEDIUM_RECTANGLE}
+              requestOptions={{
+                requestNonPersonalizedAdsOnly: false,
+              }}
+              onAdFailedToLoad={(error) => {
+                devWarn(
+                  '[CenterAdCard] inline MREC load failed:',
+                  error.message
+                )
+                setHasError(true)
+              }}
+            />
+          </View>
+        </View>
+      </View>
+    )
+  }
+
   return (
-    <View className="mb-4 items-center">
+    <View
+      className="items-center justify-center overflow-hidden py-2"
+      style={{
+        backgroundColor: theme.background.canvas,
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: theme.line.neutral,
+      }}
+    >
       <BannerAd
-        unitId={AD_UNIT_ID}
-        size={BannerAdSize.ADAPTIVE_BANNER}
+        ref={bannerRef}
+        unitId={adUnitId}
+        size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
         requestOptions={{
           requestNonPersonalizedAdsOnly: false,
         }}
         onAdFailedToLoad={(error) => {
-          console.log('배너 광고 로드 실패:', error.message)
+          devWarn('[CenterAdCard] compact banner load failed:', error.message)
+          setHasError(true)
         }}
       />
     </View>
   )
-}
+})

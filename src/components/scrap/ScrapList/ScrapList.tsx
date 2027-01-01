@@ -1,44 +1,106 @@
-import React from 'react'
+import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 
-import { Ionicons } from '@expo/vector-icons'
-import { View, Text, FlatList } from 'react-native'
+import { FlatList } from 'react-native'
 
-import { COLORS } from '@/constants/colors'
-import { ScrapListProps } from '@/types/scrapList.types'
+import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
+import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
+import { ScrapItem } from '@/components/scrap/ScrapItem/ScrapItem'
+import { StateView } from '@/components/ui/primitives'
+import type { Scrap } from '@/store/scrapStore'
+import { useTheme } from '@/theme'
+import { registerTabScrollRef } from '@/utils/scrollRefs'
 
-import { ScrapItem } from '../ScrapItem/ScrapItem'
+type ScrapFeedItem =
+  | { type: 'scrap'; data: Scrap; key: string }
+  | { type: 'ad'; key: string }
 
-// 스크랩 리스트 컴포넌트
-export const ScrapList: React.FC<ScrapListProps> = ({ scraps }) => {
-  if (scraps.length === 0) {
-    return (
-      <View className="mx-4 mt-2 items-center justify-center rounded-card bg-surface px-6 py-12">
-        <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-bg">
-          <Ionicons
-            name="bookmark-outline"
-            size={26}
-            color={COLORS.textTertiary}
-          />
-        </View>
-        <Text className="text-[17px] font-bold text-text-primary">
-          다시 볼 공지, 여기에 모아두세요
-        </Text>
-        <Text className="mt-2 text-center text-[14px] leading-5 text-text-tertiary">
-          중요한 공지를 스크랩하면, {'\n'} 필요할 때마다 이곳에서 바로 찾아볼 수
-          있어요.
-        </Text>
-      </View>
-    )
-  }
+const AD_INTERVAL = 6
+
+interface ScrapListProps {
+  scraps: Scrap[]
+  hasActiveFilter: boolean
+  onResetFilter: () => void
+}
+
+export function ScrapList({
+  scraps,
+  hasActiveFilter,
+  onResetFilter,
+}: ScrapListProps) {
+  const { isDark } = useTheme()
+  const listRef = useRef<FlatList<ScrapFeedItem>>(null)
+
+  useEffect(() => {
+    registerTabScrollRef('scrap', listRef)
+    return () => registerTabScrollRef('scrap', null)
+  }, [])
+
+  // 공지 탭과 동일하게 6개마다 인라인 카드형 광고 삽입
+  const feedItems = useMemo<ScrapFeedItem[]>(() => {
+    const result: ScrapFeedItem[] = []
+    scraps.forEach((scrap, index) => {
+      result.push({
+        type: 'scrap',
+        data: scrap,
+        key: `scrap-${scrap.notice.content_hash}`,
+      })
+      const count = index + 1
+      if (count % AD_INTERVAL === 0) {
+        result.push({
+          type: 'ad',
+          key: `scrap-ad-inline-${count}`,
+        })
+      }
+    })
+    return result
+  }, [scraps])
+
+  const renderItem = useCallback(({ item }: { item: ScrapFeedItem }) => {
+    if (item.type === 'ad') {
+      return <CenterAdCard variant="inline-card" />
+    }
+    return <ScrapItem item={item.data} />
+  }, [])
+
+  const keyExtractor = useCallback((item: ScrapFeedItem) => item.key, [])
 
   return (
     <FlatList
-      data={scraps}
-      keyExtractor={(item) => item.notice.content_hash}
-      renderItem={({ item }) => <ScrapItem scrap={item} />}
-      showsVerticalScrollIndicator={true}
-      contentContainerStyle={{ paddingTop: 12 }}
-      style={{ flex: 1 }}
+      ref={listRef}
+      data={feedItems}
+      renderItem={renderItem}
+      keyExtractor={keyExtractor}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{
+        flexGrow: 1,
+        paddingTop: 4,
+        paddingBottom: LIQUID_TAB_BAR_CLEARANCE + 20,
+      }}
+      ListEmptyComponent={
+        <StateView
+          icon={hasActiveFilter ? 'search-outline' : 'bookmark-outline'}
+          tone="brand"
+          title={
+            hasActiveFilter
+              ? '조건에 맞는 스크랩이 없어요'
+              : '저장한 공지가 아직 없어요'
+          }
+          description={
+            hasActiveFilter
+              ? '검색어나 게시판 필터를 초기화해 보세요.'
+              : '중요한 공지사항의 북마크 버튼을 눌러 모아둘 수 있어요.'
+          }
+          actionLabel={hasActiveFilter ? '필터 초기화' : undefined}
+          onAction={hasActiveFilter ? onResetFilter : undefined}
+        />
+      }
+      removeClippedSubviews
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={7}
+      showsVerticalScrollIndicator
+      indicatorStyle={isDark ? 'white' : 'black'}
+      scrollIndicatorInsets={{ bottom: LIQUID_TAB_BAR_CLEARANCE }}
     />
   )
 }

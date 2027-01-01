@@ -1,23 +1,30 @@
-import { useRef, useMemo, useCallback } from 'react'
+import React, { useCallback, useMemo, useRef } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import { BottomSheetModal, BottomSheetView } from '@gorhom/bottom-sheet'
-import { View, Text, Switch } from 'react-native'
+import { BottomSheetModal } from '@gorhom/bottom-sheet'
+import { ScrollView, Switch, TouchableOpacity, View } from 'react-native'
 
-import NotificationSettingHeader from '@/components/layout/NotificationSettingHeader/NotificationSettingHeader'
-import { useBottomSheetBackdrop } from '@/components/ui/BottomSheetBackdropComponent/BottomSheetBackdropComponent'
-import { DepatmentBottomSheet } from '@/components/ui/DepatmentBottomSheet/DepatmentBottomSheet'
-import { KeywordBottomSheet } from '@/components/ui/KeywordBottomSheet/KeyWordBottomSheet'
+import { NotificationSettingHeader } from '@/components/layout/NotificationSettingHeader/NotificationSettingHeader'
+import { BottomSheetBackdropComponent } from '@/components/ui/BottomSheetBackdropComponent/BottomSheetBackdropComponent'
+import { DepartmentBottomSheet } from '@/components/ui/DepartmentBottomSheet/DepartmentBottomSheet'
+import { KeywordBottomSheet } from '@/components/ui/KeywordBottomSheet/KeywordBottomSheet'
+import { AppText, Card } from '@/components/ui/primitives'
 import { TagList } from '@/components/ui/TagList/TagList'
-import { COLORS } from '@/constants/colors'
 import { NOTIFICATION_KEYWORDS } from '@/constants/keyword'
 import { useNetworkGuard } from '@/hooks/useNetworkGuard'
 import { useNotificationSettings } from '@/hooks/useNotificationSettings'
+import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
+import { pressOpacity, radius, useTheme } from '@/theme'
+import { showInfoToast } from '@/utils/toastUtils'
 
-export default function NotificationSetting() {
-  // 알림 설정 관련 비즈니스 로직
+export default function NotificationSettingScreen() {
+  const { theme } = useTheme()
+  const { ensureOnline } = useNetworkGuard()
+  const { isTabletOrFoldable, readingMaxWidth } = useResponsiveLayout()
+
   const {
     selectedKeywords,
+    selectedKeywordsArray,
     selectedDepartments,
     notificationEnabled,
     handleNotificationToggle,
@@ -27,213 +34,247 @@ export default function NotificationSetting() {
     handleDepartmentRemove,
   } = useNotificationSettings()
 
-  const { ensureOnline, guardAction } = useNetworkGuard()
+  const keywordSheetRef = useRef<BottomSheetModal>(null)
+  const departmentSheetRef = useRef<BottomSheetModal>(null)
+  const snapPoints = useMemo(() => ['86%'], [])
 
-  // 백드랍 렌더
-  const renderBackdrop = useBottomSheetBackdrop()
+  const keywordTags = useMemo(
+    () =>
+      selectedKeywordsArray
+        .filter((key): key is keyof typeof NOTIFICATION_KEYWORDS =>
+          Object.prototype.hasOwnProperty.call(NOTIFICATION_KEYWORDS, key)
+        )
+        .map((key) => ({
+          id: key,
+          label: NOTIFICATION_KEYWORDS[key].title,
+        })),
+    [selectedKeywordsArray]
+  )
 
-  // BottomSheet를 제어하기 위한 ref 생성
-  const keywordBottomSheetRef = useRef<BottomSheetModal>(null)
-  const departmentBottomSheetRef = useRef<BottomSheetModal>(null)
+  const departmentTags = useMemo(
+    () => selectedDepartments.map((name) => ({ id: name, label: name })),
+    [selectedDepartments]
+  )
 
-  //  바텀 시트가 펼쳐질 높이(snap points) 설정
-  const snapPoints = useMemo(() => ['90%'], [])
-
-  // 바텀 시트를 펼치는 함수
-  const handleKeywordOpenPress = useCallback(() => {
+  const openKeywordSheet = useCallback(() => {
+    if (!notificationEnabled) {
+      showInfoToast('먼저 푸시 알림 받기를 켜 주세요')
+      return
+    }
     if (!ensureOnline()) return
-    keywordBottomSheetRef.current?.present()
-  }, [ensureOnline])
+    keywordSheetRef.current?.present()
+  }, [notificationEnabled, ensureOnline])
 
-  const handleDepartmentOpenPress = useCallback(() => {
+  const openDepartmentSheet = useCallback(() => {
+    if (!notificationEnabled) {
+      showInfoToast('먼저 푸시 알림 받기를 켜 주세요')
+      return
+    }
     if (!ensureOnline()) return
-    departmentBottomSheetRef.current?.present()
-  }, [ensureOnline])
+    departmentSheetRef.current?.present()
+  }, [notificationEnabled, ensureOnline])
 
-  // 오프라인 가드 래퍼 (추가 useCallback 불필요)
-  const guardedToggleNotification = guardAction(handleNotificationToggle)
-
-  const guardedKeywordUpdate = guardAction(
-    (...args: Parameters<typeof handleKeywordUpdate>) =>
-      handleKeywordUpdate(...args)
+  const onToggle = useCallback(
+    (value: boolean) => {
+      if (!ensureOnline()) return
+      void handleNotificationToggle(value)
+    },
+    [ensureOnline, handleNotificationToggle]
   )
 
-  const guardedDepartmentUpdate = guardAction(
-    (...args: Parameters<typeof handleDepartmentUpdate>) =>
-      handleDepartmentUpdate(...args)
+  const onKeywordRemove = useCallback(
+    (keywordKey: string) => {
+      if (!ensureOnline()) return
+      handleKeywordRemove(keywordKey)
+    },
+    [ensureOnline, handleKeywordRemove]
   )
 
-  const guardedKeywordRemove = guardAction(
-    (...args: Parameters<typeof handleKeywordRemove>) =>
-      handleKeywordRemove(...args)
+  const onDepartmentRemove = useCallback(
+    (departmentName: string) => {
+      if (!ensureOnline()) return
+      handleDepartmentRemove(departmentName)
+    },
+    [ensureOnline, handleDepartmentRemove]
   )
-
-  const guardedDepartmentRemove = guardAction(
-    (...args: Parameters<typeof handleDepartmentRemove>) =>
-      handleDepartmentRemove(...args)
-  )
-
-  // 키워드 태그 데이터 변환
-  const keywordTags = useMemo(() => {
-    return Object.entries(selectedKeywords)
-      .filter(([_, isSelected]) => isSelected)
-      .map(([categoryKey, _]) => {
-        const category =
-          NOTIFICATION_KEYWORDS[
-            categoryKey as keyof typeof NOTIFICATION_KEYWORDS
-          ]
-        return {
-          id: categoryKey,
-          title: category.title,
-        }
-      })
-  }, [selectedKeywords])
-
-  // 학과 태그 데이터 변환
-  const departmentTags = useMemo(() => {
-    return selectedDepartments.map((departmentName) => ({
-      id: departmentName,
-      title: departmentName,
-    }))
-  }, [selectedDepartments])
-
-  const handleCloseKeywords = useCallback(() => {
-    keywordBottomSheetRef.current?.dismiss()
-  }, [])
-
-  const handleCloseDepartments = useCallback(() => {
-    departmentBottomSheetRef.current?.dismiss()
-  }, [])
 
   return (
-    <View className="flex-1 gap-5 bg-surface">
-      {/* 헤더 섹션 */}
-      <NotificationSettingHeader />
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.canvas }}
+    >
+      <NotificationSettingHeader title="알림 구독 설정" />
 
-      <View className="gap-4 px-4">
-        {/* 안내 문구 */}
-        <View className="rounded-card bg-primary-soft p-4">
-          <View className="flex-row items-start gap-2">
-            <Ionicons
-              name="information-circle"
-              size={18}
-              color={COLORS.primary}
-              style={{ marginTop: 1 }}
-            />
-            <Text
-              className="flex-1 text-[13px] leading-5 text-text-secondary"
-              numberOfLines={2}
-              ellipsizeMode="tail"
-            >
-              학과 공지는 선택한 학과만, 키워드 알림은 학과 공지 제외 전체
-              공지에서만 발송돼요.
-            </Text>
-          </View>
+      <ScrollView
+        contentContainerStyle={{
+          padding: 16,
+          gap: 14,
+          paddingBottom: 40,
+          width: '100%',
+          maxWidth: isTabletOrFoldable ? readingMaxWidth : undefined,
+          alignSelf: 'center',
+        }}
+        showsVerticalScrollIndicator
+        indicatorStyle={theme.isDark ? 'white' : 'black'}
+      >
+        {/* 안내 배너 */}
+        <View
+          className="flex-row items-start gap-2.5 px-4 py-3"
+          style={{
+            backgroundColor: theme.brand.bg,
+            borderRadius: radius.md,
+            borderWidth: 1,
+            borderColor: theme.brand.weak,
+          }}
+        >
+          <Ionicons
+            name="information-circle"
+            size={18}
+            color={theme.brand.normal}
+            style={{ marginTop: 1 }}
+          />
+          <AppText
+            variant="body13"
+            color={theme.brand.strong}
+            className="flex-1"
+          >
+            선택한 학과와 실시간 푸시 키워드에 해당하는 새 학교 공지가 올라오면
+            푸시 알림으로 바로 알려드려요.
+          </AppText>
         </View>
 
-        {/* 푸시 알림 설정 섹션 */}
-        <View className="px-1 py-2">
+        {/* 마스터 알림 스위치 */}
+        <Card>
           <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-3">
-              <View className="h-9 w-9 items-center justify-center rounded-full bg-primary-soft">
-                <Ionicons
-                  name="notifications"
-                  size={18}
-                  color={COLORS.primary}
-                />
-              </View>
-              <Text className="text-[15px] font-semibold text-text-primary">
-                알림 받기
-              </Text>
+            <View className="flex-1 pr-3">
+              <AppText variant="body16Bold" color={theme.text.strong}>
+                푸시 알림 받기
+              </AppText>
+              <AppText
+                variant="caption12"
+                color={theme.text.alternative}
+                className="mt-1"
+              >
+                끄면 등록된 모든 공지 푸시 알림이 중단돼요
+              </AppText>
             </View>
-
             <Switch
               value={notificationEnabled}
-              onValueChange={guardedToggleNotification}
-              trackColor={{ false: COLORS.textDisabled, true: COLORS.primary }}
-              thumbColor="#FFFFFF"
+              onValueChange={onToggle}
+              trackColor={{
+                false: theme.line.strong,
+                true: theme.brand.normal,
+              }}
+              thumbColor={theme.brand.onBrand}
             />
           </View>
-          {/* 푸시 알림 설정 설명 - OFF 상태일 때만 표시 */}
-          {!notificationEnabled && (
-            <Text className="mt-2 text-[13px] text-text-tertiary">
-              아래 설정한 키워드와 학과 알림을 받을 수 있어요.
-            </Text>
-          )}
-        </View>
+        </Card>
 
-        {/* 키워드 알림 설정 섹션 */}
-        <View className="gap-4 border-t border-divider px-1 pt-5">
-          <View className="gap-1.5">
-            <Text className="text-[15px] font-semibold text-text-primary">
-              맞춤 키워드 알림
-            </Text>
-            <Text className="text-[13px] text-text-tertiary">
-              학교 전체 공지 중 원하는 키워드의 새 공지만 알려드려요.
-            </Text>
+        {/* 맞춤 키워드 */}
+        <Card
+          style={{
+            opacity: notificationEnabled ? 1 : 0.55,
+          }}
+        >
+          <View className="mb-3 flex-row items-center justify-between">
+            <View className="flex-row items-center gap-2">
+              <Ionicons
+                name="pricetag-outline"
+                size={18}
+                color={theme.brand.normal}
+              />
+              <AppText variant="body16Bold" color={theme.text.strong}>
+                실시간 푸시 키워드
+              </AppText>
+            </View>
+            <TouchableOpacity
+              onPress={openKeywordSheet}
+              activeOpacity={pressOpacity.icon}
+              className="rounded-lg px-2.5 py-1"
+              style={{ backgroundColor: theme.brand.weak }}
+            >
+              <AppText variant="caption12SemiBold" color={theme.brand.strong}>
+                편집
+              </AppText>
+            </TouchableOpacity>
           </View>
-
           <TagList
-            items={keywordTags}
-            onRemove={guardedKeywordRemove}
-            onAdd={handleKeywordOpenPress}
-            emptyText="키워드를 선택하세요"
-            addButtonText="키워드"
+            tags={keywordTags}
+            onRemove={notificationEnabled ? onKeywordRemove : undefined}
+            emptyText="아직 선택한 키워드가 없어요. 편집 버튼을 눌러 추가해 보세요."
           />
-        </View>
+        </Card>
 
-        {/* 학과 공지 알림 설정 섹션 */}
-        <View className="gap-4 border-t border-divider px-1 pt-5">
-          <View className="gap-1.5">
-            <Text className="text-[15px] font-semibold text-text-primary">
-              내 학과 공지 알림
-            </Text>
-            <Text className="text-[13px] text-text-tertiary">
-              소속 학과의 모든 새 소식을 놓치지 않게 알려드려요.
-            </Text>
+        {/* 내 학과 공지 */}
+        <Card
+          style={{
+            opacity: notificationEnabled ? 1 : 0.55,
+          }}
+        >
+          <View className="mb-3 flex-row items-center justify-between">
+            <View className="flex-row items-center gap-2">
+              <Ionicons
+                name="school-outline"
+                size={18}
+                color={theme.brand.normal}
+              />
+              <AppText variant="body16Bold" color={theme.text.strong}>
+                내 학과 공지 알림
+              </AppText>
+            </View>
+            <TouchableOpacity
+              onPress={openDepartmentSheet}
+              activeOpacity={pressOpacity.icon}
+              className="rounded-lg px-2.5 py-1"
+              style={{ backgroundColor: theme.brand.weak }}
+            >
+              <AppText variant="caption12SemiBold" color={theme.brand.strong}>
+                변경
+              </AppText>
+            </TouchableOpacity>
           </View>
-
           <TagList
-            items={departmentTags}
-            onRemove={guardedDepartmentRemove}
-            onAdd={handleDepartmentOpenPress}
-            emptyText="학과를 선택하세요"
-            addButtonText="학과"
+            tags={departmentTags}
+            onRemove={notificationEnabled ? onDepartmentRemove : undefined}
+            emptyText="선택된 학과가 없어요. 내 학과를 선택하면 학과 공지를 놓치지 않아요."
           />
-        </View>
-      </View>
-      {/* 화면에 보일 BottomSheet */}
+        </Card>
+      </ScrollView>
+
+      {/* 키워드 시트 */}
       <BottomSheetModal
-        ref={keywordBottomSheetRef}
+        ref={keywordSheetRef}
+        index={0}
         snapPoints={snapPoints}
-        enablePanDownToClose={true}
-        enableContentPanningGesture={false}
-        backdropComponent={renderBackdrop}
+        enableDynamicSizing={false}
+        backdropComponent={BottomSheetBackdropComponent}
+        enablePanDownToClose
+        backgroundStyle={{ backgroundColor: theme.background.layer1 }}
+        handleIndicatorStyle={{ backgroundColor: theme.line.strong }}
       >
-        <BottomSheetView style={{ flex: 1 }}>
-          <KeywordBottomSheet
-            selectedKeywords={selectedKeywords}
-            onKeywordsUpdate={guardedKeywordUpdate}
-            onComplete={handleCloseKeywords}
-          />
-        </BottomSheetView>
+        <KeywordBottomSheet
+          initialKeywords={selectedKeywords}
+          onSave={handleKeywordUpdate}
+          onClose={() => keywordSheetRef.current?.dismiss()}
+        />
       </BottomSheetModal>
 
-      {/* 화면에 보일 BottomSheet */}
+      {/* 학과 시트 */}
       <BottomSheetModal
-        ref={departmentBottomSheetRef}
+        ref={departmentSheetRef}
+        index={0}
         snapPoints={snapPoints}
-        enablePanDownToClose={true}
-        enableContentPanningGesture={false}
-        backdropComponent={renderBackdrop}
+        enableDynamicSizing={false}
+        backdropComponent={BottomSheetBackdropComponent}
+        enablePanDownToClose
+        backgroundStyle={{ backgroundColor: theme.background.layer1 }}
+        handleIndicatorStyle={{ backgroundColor: theme.line.strong }}
       >
-        <BottomSheetView style={{ flex: 1 }}>
-          <DepatmentBottomSheet
-            selectedDepartments={selectedDepartments}
-            onDepartmentsUpdate={guardedDepartmentUpdate}
-            onComplete={handleCloseDepartments}
-          />
-        </BottomSheetView>
+        <DepartmentBottomSheet
+          initialDepartments={selectedDepartments}
+          onSave={handleDepartmentUpdate}
+          onClose={() => departmentSheetRef.current?.dismiss()}
+        />
       </BottomSheetModal>
     </View>
   )

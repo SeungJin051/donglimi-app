@@ -1,42 +1,37 @@
-import { useState, useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 
-import { useOnboarding } from './useOnboarding'
+import { useOnboarding } from '@/hooks/useOnboarding'
+import { useAdStore } from '@/store/adStore'
+import { useReminderStore } from '@/store/reminderStore'
+import { devLog } from '@/utils/security'
 
-/**
- * 앱 초기화 로직을 관리하고,
- * 앱이 렌더링될 준비가 되었는지 여부를 반환하는 훅입니다.
- */
 export function useOnboardingCheck() {
-  const [isReady, setIsReady] = useState(false)
-  const initTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   const { isOnboardingComplete } = useOnboarding()
+  const hasHydrated = useAdStore((s) => s._hasHydrated)
+  const [hydrationTimeout, setHydrationTimeout] = useState(false)
 
-  // 10초 강제 실행 Failsafe
   useEffect(() => {
-    initTimeoutRef.current = setTimeout(() => {
-      console.warn('Initialization timeout, proceeding anyway...')
-      setIsReady(true)
-    }, 10000)
+    const timer = setTimeout(() => {
+      setHydrationTimeout(true)
+    }, 5000)
 
-    return () => {
-      if (initTimeoutRef.current) {
-        clearTimeout(initTimeoutRef.current)
-      }
-    }
+    return () => clearTimeout(timer)
   }, [])
 
+  const isStoreReady = hasHydrated || hydrationTimeout
+
   useEffect(() => {
-    if (isOnboardingComplete === null) {
-      return
-    }
+    if (!isStoreReady || isOnboardingComplete === null) return
 
-    if (initTimeoutRef.current) {
-      clearTimeout(initTimeoutRef.current)
-    }
-    setIsReady(true)
-    console.log('Onboarding checked, initializing...')
-  }, [isOnboardingComplete])
+    devLog('[useOnboardingCheck] ready, syncing daily ad counters & reminders')
+    const adState = useAdStore.getState()
+    adState.resetIfDateChanged()
+    adState.resetLinkCount()
+    useReminderStore.getState().pruneExpired()
+  }, [isStoreReady, isOnboardingComplete])
 
-  return { isReady, isOnboardingComplete }
+  return {
+    isReady: isStoreReady && isOnboardingComplete !== null,
+    isOnboardingComplete,
+  }
 }

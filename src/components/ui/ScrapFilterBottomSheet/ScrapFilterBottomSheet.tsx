@@ -1,180 +1,141 @@
-import { useMemo, useState } from 'react'
+import React from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import { View, Text, TouchableOpacity } from 'react-native'
+import { BottomSheetScrollView } from '@gorhom/bottom-sheet'
+import { TouchableOpacity, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
-import { COLORS } from '@/constants/colors'
-import { NOTIFICATION_KEYWORDS } from '@/constants/keyword'
-import { showSuccessToast } from '@/utils/toastUtils'
-
-type SortOption = 'latest' | 'oldest'
+import {
+  AppText,
+  Button,
+  Chip,
+  SegmentedControl,
+} from '@/components/ui/primitives'
+import { pressOpacity, useTheme } from '@/theme'
 
 interface ScrapFilterBottomSheetProps {
-  sortBy: SortOption
-  setSortBy: (sort: SortOption) => void
-  selectedKeywords: Set<string>
-  setSelectedKeywords: (keywords: Set<string>) => void
-  onApply: () => void
+  departments: string[]
+  selectedDepartment: string | null
+  sortOrder: 'latest' | 'oldest'
+  onSelectDepartment: (department: string | null) => void
+  onSelectSort: (sort: 'latest' | 'oldest') => void
+  onClose: () => void
 }
 
-export default function ScrapFilterBottomSheet({
-  sortBy,
-  setSortBy,
-  selectedKeywords,
-  setSelectedKeywords,
-  onApply,
+const SORT_OPTIONS = [
+  { value: 'latest' as const, label: '최신순' },
+  { value: 'oldest' as const, label: '오래된순' },
+]
+
+export function ScrapFilterBottomSheet({
+  departments,
+  selectedDepartment,
+  sortOrder,
+  onSelectDepartment,
+  onSelectSort,
+  onClose,
 }: ScrapFilterBottomSheetProps) {
-  // 로컬 임시 상태 (적용하기 전까지는 여기에만 저장)
-  const [localSortBy, setLocalSortBy] = useState<SortOption>(sortBy)
-  const [localSelectedKeywords, setLocalSelectedKeywords] = useState<
-    Set<string>
-  >(new Set(selectedKeywords))
+  const { theme } = useTheme()
+  const insets = useSafeAreaInsets()
 
-  // 키워드 토글
-  const toggleKeyword = (keyword: string) => {
-    const next = new Set(localSelectedKeywords)
-    if (next.has(keyword)) {
-      next.delete(keyword)
-    } else {
-      next.add(keyword)
-    }
-    setLocalSelectedKeywords(next)
-  }
-
-  // 초기화
   const handleReset = () => {
-    setLocalSortBy('latest')
-    setLocalSelectedKeywords(new Set())
+    onSelectDepartment(null)
+    onSelectSort('latest')
   }
-
-  // 적용
-  const handleApply = () => {
-    // 적용하기 버튼을 눌렀을 때만 실제 상태 업데이트
-    setSortBy(localSortBy)
-    setSelectedKeywords(localSelectedKeywords)
-    showSuccessToast('정렬/필터가 적용되었어요')
-    onApply()
-  }
-
-  // 변경 여부 확인
-  const hasChanges = useMemo(() => {
-    // 정렬이 변경되었는지 확인
-    const sortChanged = localSortBy !== sortBy
-
-    // 키워드가 변경되었는지 확인
-    const keywordsChanged =
-      localSelectedKeywords.size !== selectedKeywords.size ||
-      Array.from(localSelectedKeywords).some((k) => !selectedKeywords.has(k))
-
-    return sortChanged || keywordsChanged
-  }, [localSortBy, sortBy, localSelectedKeywords, selectedKeywords])
 
   return (
-    <View className="flex-1 bg-white px-4">
-      {/* 정렬 기준 - Segmented Control */}
-      <View className="mb-6">
-        <Text className="mb-3 text-[15px] font-bold text-text-primary">
-          정렬 기준
-        </Text>
-        <View className="flex-row rounded-control bg-bg p-1">
+    <View
+      className="flex-1"
+      style={{ backgroundColor: theme.background.layer1 }}
+    >
+      <View
+        className="flex-row items-center justify-between px-5 pb-3 pt-1"
+        style={{
+          borderBottomWidth: 1,
+          borderBottomColor: theme.line.normal,
+        }}
+      >
+        <AppText variant="head18" color={theme.text.strong}>
+          정렬 · 필터
+        </AppText>
+        <View className="flex-row items-center gap-2">
           <TouchableOpacity
-            className={`flex-1 rounded-[9px] py-2.5 ${
-              localSortBy === 'latest' ? 'bg-surface' : 'bg-transparent'
-            }`}
-            onPress={() => setLocalSortBy('latest')}
-            activeOpacity={0.8}
-          >
-            <Text
-              className={`text-center text-[14px] font-semibold ${
-                localSortBy === 'latest'
-                  ? 'text-text-primary'
-                  : 'text-text-tertiary'
-              }`}
-            >
-              최신순
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            className={`flex-1 rounded-[9px] py-2.5 ${
-              localSortBy === 'oldest' ? 'bg-surface' : 'bg-transparent'
-            }`}
-            onPress={() => setLocalSortBy('oldest')}
-            activeOpacity={0.8}
-          >
-            <Text
-              className={`text-center text-[14px] font-semibold ${
-                localSortBy === 'oldest'
-                  ? 'text-text-primary'
-                  : 'text-text-tertiary'
-              }`}
-            >
-              오래된순
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* 구분선 */}
-      <View className="mb-6 h-px bg-divider" />
-
-      {/* 키워드 필터 - 칩 UI */}
-      <View className="mb-6">
-        <Text className="mb-3 text-[15px] font-bold text-text-primary">
-          키워드 필터
-        </Text>
-        <View className="flex-row flex-wrap gap-2">
-          {Object.entries(NOTIFICATION_KEYWORDS).map(([key, value]) => {
-            const isSelected = localSelectedKeywords.has(key)
-            return (
-              <TouchableOpacity
-                key={key}
-                className={`flex-row items-center gap-1.5 rounded-full px-4 py-2.5 ${
-                  isSelected ? 'bg-primary-soft' : 'bg-bg'
-                }`}
-                onPress={() => toggleKeyword(key)}
-                activeOpacity={0.8}
-              >
-                {isSelected && (
-                  <Ionicons name="checkmark" size={14} color={COLORS.primary} />
-                )}
-                <Text
-                  className={`text-[14px] font-semibold ${
-                    isSelected ? 'text-primary' : 'text-text-secondary'
-                  }`}
-                >
-                  {value.title}
-                </Text>
-              </TouchableOpacity>
-            )
-          })}
-        </View>
-      </View>
-
-      {/* 푸터 - 고정 버튼 */}
-      <View className="mt-auto pb-2 pt-4">
-        <View className="flex-row gap-3">
-          <TouchableOpacity
-            className="flex-1 rounded-control bg-bg py-4"
             onPress={handleReset}
-            activeOpacity={0.8}
+            activeOpacity={pressOpacity.icon}
+            className="rounded-lg px-2.5 py-1"
+            style={{ backgroundColor: theme.background.layer2 }}
           >
-            <Text className="text-center text-[15px] font-semibold text-text-secondary">
+            <AppText variant="caption12SemiBold" color={theme.text.neutral}>
               초기화
-            </Text>
+            </AppText>
           </TouchableOpacity>
           <TouchableOpacity
-            className={`flex-1 rounded-control py-4 ${
-              hasChanges ? 'bg-primary' : 'bg-text-disabled'
-            }`}
-            onPress={handleApply}
-            disabled={!hasChanges}
-            activeOpacity={0.8}
+            onPress={onClose}
+            activeOpacity={pressOpacity.icon}
+            className="h-8 w-8 items-center justify-center rounded-full"
           >
-            <Text className="text-center text-[15px] font-semibold text-white">
-              적용하기
-            </Text>
+            <Ionicons name="close" size={22} color={theme.text.neutral} />
           </TouchableOpacity>
         </View>
+      </View>
+
+      <BottomSheetScrollView
+        contentContainerStyle={{ padding: 20, gap: 22, paddingBottom: 28 }}
+      >
+        {/* 정렬 */}
+        <View>
+          <AppText
+            variant="body14Bold"
+            color={theme.text.strong}
+            className="mb-2.5"
+          >
+            정렬 기준
+          </AppText>
+          <SegmentedControl
+            options={SORT_OPTIONS}
+            value={sortOrder}
+            onChange={onSelectSort}
+          />
+        </View>
+
+        {/* 학과/부서 필터 */}
+        <View>
+          <AppText
+            variant="body14Bold"
+            color={theme.text.strong}
+            className="mb-2.5"
+          >
+            게시판 필터
+          </AppText>
+          <View className="flex-row flex-wrap gap-2">
+            <Chip
+              label="전체"
+              tier="control"
+              active={selectedDepartment === null}
+              onPress={() => onSelectDepartment(null)}
+            />
+            {departments.map((dept) => (
+              <Chip
+                key={dept}
+                label={dept}
+                tier="control"
+                active={selectedDepartment === dept}
+                onPress={() => onSelectDepartment(dept)}
+              />
+            ))}
+          </View>
+        </View>
+      </BottomSheetScrollView>
+
+      <View
+        className="px-5 pt-3"
+        style={{
+          paddingBottom: Math.max(insets.bottom, 16),
+          borderTopWidth: 1,
+          borderTopColor: theme.line.normal,
+        }}
+      >
+        <Button title="적용하기" onPress={onClose} />
       </View>
     </View>
   )
