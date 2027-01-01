@@ -147,6 +147,7 @@ const config: ExpoConfig = {
         },
       },
     ],
+    './plugins/withGradleMemory.cjs',
   ],
   updates: {
     url: 'https://u.expo.dev/e0b0a38e-f8a6-44b6-a6be-270eaaff6f7a',
