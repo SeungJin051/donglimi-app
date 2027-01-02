@@ -319,13 +319,16 @@ export default function HomepageSearchScreen() {
           contentContainerStyle={{ flexGrow: 1, paddingBottom: 28 }}
           ListHeaderComponent={
             uniqueResults.length > 0 ? (
-              <View className="px-5 pb-2.5 pt-3">
+              <View className="flex-row items-center justify-between px-5 pb-2.5 pt-3">
                 <AppText
                   variant="body13Medium"
                   color={theme.text.alternative}
                   tabular
                 >
                   검색 결과 {uniqueResults.length}건
+                </AppText>
+                <AppText variant="caption12" color={theme.text.disable}>
+                  2026년 이후 · 최신순
                 </AppText>
               </View>
             ) : undefined

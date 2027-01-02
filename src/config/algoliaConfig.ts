@@ -21,9 +21,15 @@ if (!isAlgoliaConfigured) {
 
 export const NOTICES_INDEX = 'notices'
 
+// 2026년 1월 1일(KST) 이후 게시된 공지만 검색 결과에 노출
+export const SEARCH_MIN_DATE_MS = new Date(
+  '2026-01-01T00:00:00+09:00'
+).getTime()
+
 // 필요한 필드만 프로젝션하여 응답 크기·네트워크 비용 절감
+// 최신순 정렬 시 최근 공지가 누락되지 않도록 충분한 후보군(100건)을 조회
 export const searchConfig = {
-  hitsPerPage: 20,
+  hitsPerPage: 100,
   attributesToRetrieve: [
     'objectID',
     'title',

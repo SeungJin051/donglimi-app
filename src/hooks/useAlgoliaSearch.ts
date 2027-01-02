@@ -1,12 +1,14 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   isAlgoliaConfigured,
   NOTICES_INDEX,
+  SEARCH_MIN_DATE_MS,
   searchClient,
   searchConfig,
 } from '@/config/algoliaConfig'
 import { Notice } from '@/types/notice.type'
+import { getTimeMs } from '@/utils/dateUtils'
 import { mapAlgoliaHitsToNotices } from '@/utils/noticeMappers'
 import { devWarn, sanitizeUserText } from '@/utils/security'
 
@@ -20,6 +22,36 @@ interface CachedSearchEntry {
 }
 
 const searchResultCache = new Map<string, CachedSearchEntry>()
+
+type ScrapCountPatchListener = (contentHash: string, delta: number) => void
+const scrapCountPatchListeners = new Set<ScrapCountPatchListener>()
+
+/**
+ * 스크랩 추가/해제 시 Algolia 검색 캐시 및 활성 검색 결과 목록의 scrap_count를 즉시 낙관적 갱신합니다.
+ */
+export function patchAlgoliaSearchScrapCount(
+  contentHash: string,
+  delta: number
+): void {
+  if (!contentHash || delta === 0) return
+
+  for (const [key, entry] of searchResultCache.entries()) {
+    let changed = false
+    const updatedResults = entry.results.map((item) => {
+      if (item.content_hash !== contentHash) return item
+      changed = true
+      return {
+        ...item,
+        scrap_count: Math.max(0, (item.scrap_count ?? 0) + delta),
+      }
+    })
+    if (changed) {
+      searchResultCache.set(key, { ...entry, results: updatedResults })
+    }
+  }
+
+  scrapCountPatchListeners.forEach((listener) => listener(contentHash, delta))
+}
 
 function getCachedSearch(key: string): CachedSearchEntry | null {
   const entry = searchResultCache.get(key)
@@ -48,6 +80,27 @@ export const useAlgoliaSearch = () => {
   const [error, setError] = useState<string | null>(null)
   const [totalHits, setTotalHits] = useState(0)
   const latestReqIdRef = useRef(0)
+
+  useEffect(() => {
+    const listener: ScrapCountPatchListener = (contentHash, delta) => {
+      setResults((prev) => {
+        let changed = false
+        const next = prev.map((item) => {
+          if (item.content_hash !== contentHash) return item
+          changed = true
+          return {
+            ...item,
+            scrap_count: Math.max(0, (item.scrap_count ?? 0) + delta),
+          }
+        })
+        return changed ? next : prev
+      })
+    }
+    scrapCountPatchListeners.add(listener)
+    return () => {
+      scrapCountPatchListeners.delete(listener)
+    }
+  }, [])
 
   const search = useCallback(
     async (
@@ -90,7 +143,8 @@ export const useAlgoliaSearch = () => {
       setError(null)
 
       try {
-        const filters: string[] = []
+        // 2026년 이후 게시 공지만 서버 단에서 필터링 (과거 공지 재저장분 제외)
+        const filters: string[] = [`published_at >= ${SEARCH_MIN_DATE_MS}`]
         if (options?.department) {
           const safeDept = options.department.replace(/[\\"]/g, '')
           filters.push(`department:"${safeDept}"`)
@@ -111,10 +165,7 @@ export const useAlgoliaSearch = () => {
           query: cleaned,
           hitsPerPage: options?.hitsPerPage ?? searchConfig.hitsPerPage,
           attributesToRetrieve: searchConfig.attributesToRetrieve,
-        }
-
-        if (filters.length > 0) {
-          searchParams.filters = filters.join(' AND ')
+          filters: filters.join(' AND '),
         }
 
         const response = await searchClient.search({
@@ -127,6 +178,8 @@ export const useAlgoliaSearch = () => {
         const firstResult = response.results[0]
         if (firstResult && 'hits' in firstResult) {
           const mapped = mapAlgoliaHitsToNotices(firstResult.hits)
+            .filter((item) => getTimeMs(item.saved_at) >= SEARCH_MIN_DATE_MS)
+            .sort((a, b) => getTimeMs(b.saved_at) - getTimeMs(a.saved_at))
           const hitsCount = firstResult.nbHits ?? mapped.length
           setCachedSearch(cacheKey, mapped, hitsCount)
           setResults(mapped)
