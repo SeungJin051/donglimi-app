@@ -62,7 +62,12 @@ export function useToggleScrap() {
 
       // 4) 백그라운드 Firestore 동기화 (오프라인이면 대기 큐, 온라인이면 해시별 병합 전송)
       if (!isOnline) {
-        void enqueueScrapDelta(notice.content_hash, delta, notice.target_id)
+        void enqueueScrapDelta(
+          notice.content_hash,
+          delta,
+          notice.target_id,
+          notice.docId
+        )
       } else {
         scheduleOnlineScrapSync(notice, delta)
       }

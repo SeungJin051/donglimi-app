@@ -79,6 +79,7 @@ const PENDING_KEY = 'pendingScrapIncrements'
 
 export type PendingScrapOp = {
   contentHash: string
+  docId?: string
   targetId?: string
   delta: 1 | -1
 }
@@ -86,6 +87,7 @@ export type PendingScrapOp = {
 type LegacyPendingOp = {
   id?: string
   contentHash?: string
+  docId?: string
   targetId?: string
   delta: 1 | -1
 }
@@ -101,6 +103,7 @@ async function readQueue(): Promise<PendingScrapOp[]> {
       .filter((item) => item && (item.contentHash || item.id))
       .map((item) => ({
         contentHash: item.contentHash ?? item.id ?? '',
+        docId: item.docId,
         targetId: item.targetId,
         delta: item.delta === -1 ? -1 : 1,
       }))
@@ -122,45 +125,56 @@ async function writeQueue(queue: PendingScrapOp[]): Promise<void> {
 }
 
 /**
- * Firestore notices 문서의 scrap_count를 비용 최적화(target_id 직접 업데이트 우선)로 갱신합니다.
- * 기존 버그였던 "문서 없을 때 빈 notices 문서 생성"을 제거해 컬렉션 오염을 방지합니다.
+ * Firestore notices 문서의 scrap_count를 갱신합니다.
+ * - 동일 content_hash가 여러 학과 문서로 중복 저장된 경우에도 모든 복사본을 함께 갱신해
+ *   새로고침/학과 필터 전환 시 숫자가 0으로 되돌아가는 불일치를 방지합니다.
+ * - content_hash로 찾지 못한 경우 실제 Firestore 문서 ID(docId)로 직접 갱신합니다.
  */
 export async function applyNoticeScrapDelta(params: {
   contentHash: string
+  docId?: string
   targetId?: string
   delta: number
 }): Promise<boolean> {
   if (params.delta === 0) return true
   const firestoreDb = requireDb()
 
-  // 1) target_id가 있으면 getDocs 조회 없이 즉시 1-write로 처리 (Firestore Read 50% 절감)
-  if (params.targetId) {
-    try {
-      await updateDoc(doc(firestoreDb, 'notices', params.targetId), {
-        scrap_count: increment(params.delta),
-      })
-      return true
-    } catch {
-      // target_id가 문서 ID와 다르거나 삭제된 경우 content_hash 조회로 폴백
+  const updatedIds = new Set<string>()
+
+  // 1) content_hash로 일치하는 모든 공지 문서 조회 후 일괄 갱신 (중복 학과 공지 동기화)
+  if (params.contentHash) {
+    const noticesRef = collection(firestoreDb, 'notices')
+    const q = query(
+      noticesRef,
+      where('content_hash', '==', params.contentHash),
+      limit(20)
+    )
+    const snapshot = await getDocs(q)
+    if (!snapshot.empty) {
+      await Promise.all(
+        snapshot.docs.map((d) => {
+          updatedIds.add(d.id)
+          return updateDoc(d.ref, {
+            scrap_count: increment(params.delta),
+          })
+        })
+      )
     }
   }
 
-  // 2) content_hash로 기존 문서 조회 후 업데이트 (없는 문서는 생성하지 않음)
-  const noticesRef = collection(firestoreDb, 'notices')
-  const q = query(
-    noticesRef,
-    where('content_hash', '==', params.contentHash),
-    limit(1)
-  )
-  const snapshot = await getDocs(q)
-  if (snapshot.empty) {
-    return false
+  // 2) 화면에 표시된 docId가 아직 갱신되지 않았으면 직접 갱신 (content_hash 누락/불일치 방어)
+  if (params.docId && !updatedIds.has(params.docId)) {
+    try {
+      await updateDoc(doc(firestoreDb, 'notices', params.docId), {
+        scrap_count: increment(params.delta),
+      })
+      updatedIds.add(params.docId)
+    } catch {
+      // 이미 삭제된 문서 등은 무시
+    }
   }
 
-  await updateDoc(snapshot.docs[0].ref, {
-    scrap_count: increment(params.delta),
-  })
-  return true
+  return updatedIds.size > 0
 }
 
 let storageChain: Promise<void> = Promise.resolve()
@@ -208,6 +222,7 @@ async function drainOnlineScrapSync(hash: string): Promise<void> {
       try {
         await applyNoticeScrapDelta({
           contentHash: hash,
+          docId: notice.docId,
           targetId: notice.target_id,
           delta: batchDelta,
         })
@@ -251,11 +266,12 @@ function withStorageLock<T>(task: () => Promise<T>): Promise<T> {
 export async function enqueueScrapDelta(
   contentHash: string,
   delta: 1 | -1,
-  targetId?: string
+  targetId?: string,
+  docId?: string
 ): Promise<void> {
   await withStorageLock(async () => {
     const queue = await readQueue()
-    queue.push({ contentHash, targetId, delta })
+    queue.push({ contentHash, docId, targetId, delta })
     await writeQueue(queue)
   })
 }
@@ -276,19 +292,28 @@ export function flushScrapQueue(): Promise<void> {
 
       const aggregated = new Map<
         string,
-        { contentHash: string; targetId?: string; totalDelta: number }
+        {
+          contentHash: string
+          docId?: string
+          targetId?: string
+          totalDelta: number
+        }
       >()
 
       for (const op of snapshot) {
         const existing = aggregated.get(op.contentHash)
         if (existing) {
           existing.totalDelta += op.delta
+          if (!existing.docId && op.docId) {
+            existing.docId = op.docId
+          }
           if (!existing.targetId && op.targetId) {
             existing.targetId = op.targetId
           }
         } else {
           aggregated.set(op.contentHash, {
             contentHash: op.contentHash,
+            docId: op.docId,
             targetId: op.targetId,
             totalDelta: op.delta,
           })
@@ -302,6 +327,7 @@ export function flushScrapQueue(): Promise<void> {
         try {
           await applyNoticeScrapDelta({
             contentHash: entry.contentHash,
+            docId: entry.docId,
             targetId: entry.targetId,
             delta: entry.totalDelta,
           })
@@ -312,6 +338,7 @@ export function flushScrapQueue(): Promise<void> {
           for (let i = 0; i < count; i += 1) {
             failedOps.push({
               contentHash: entry.contentHash,
+              docId: entry.docId,
               targetId: entry.targetId,
               delta: sign,
             })
