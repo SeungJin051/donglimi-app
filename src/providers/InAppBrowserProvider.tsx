@@ -41,7 +41,11 @@ export function InAppBrowserProvider({
 }: {
   children: React.ReactNode
 }) {
-  const { trackLinkOpenAndMaybeShowAd, setSuppressAppOpen } = useAds()
+  const {
+    preloadInterstitialIfNeeded,
+    trackLinkOpenAndMaybeShowAd,
+    setSuppressAppOpen,
+  } = useAds()
   const markRead = useReadNoticeStore((s) => s.markRead)
 
   const [visible, setVisible] = useState(false)
@@ -76,6 +80,11 @@ export function InAppBrowserProvider({
         markRead(options.notice.content_hash)
       }
 
+      // 원문 닫기 시 전면 광고가 뜰 차례(짝수 회차)라면 열람 시작 시점에 지연 프리로드 (Show Rate 최적화)
+      if (options?.trackAdOnClose) {
+        preloadInterstitialIfNeeded('link-open')
+      }
+
       // 도서관 사이트(lib.deu.ac.kr)는 레거시 SSL 이슈로 외부 브라우저로 바로 열기
       if (isLibraryDomain(safeUrl)) {
         setSuppressAppOpen(true)
@@ -107,7 +116,12 @@ export function InAppBrowserProvider({
       setSuppressAppOpen(true)
       setVisible(true)
     },
-    [markRead, setSuppressAppOpen, trackLinkOpenAndMaybeShowAd]
+    [
+      markRead,
+      preloadInterstitialIfNeeded,
+      setSuppressAppOpen,
+      trackLinkOpenAndMaybeShowAd,
+    ]
   )
 
   const openNotice = useCallback(

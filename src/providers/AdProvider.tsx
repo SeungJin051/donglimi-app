@@ -19,12 +19,16 @@ import {
   canShowAppOpenAd,
   canShowFeedLoadMoreInterstitial,
   canShowLinkReturnInterstitial,
+  MAX_DAILY_INTERSTITIAL_ADS,
+  shouldPreloadFeedLoadMoreInterstitial,
+  shouldPreloadLinkReturnInterstitial,
 } from '@/utils/adManager'
 import { getAppOpenAdUnitId, getInterstitialAdUnitId } from '@/utils/adUnits'
 import { devLog, devWarn } from '@/utils/security'
 
 interface AdContextValue {
   showAd: () => boolean
+  preloadInterstitialIfNeeded: (trigger: 'link-open' | 'feed-load') => void
   trackLinkOpenAndMaybeShowAd: (delayMs?: number) => void
   trackFeedLoadMoreAndMaybeShowAd: (delayMs?: number) => void
   setSuppressAppOpen: (suppressed: boolean) => void
@@ -32,6 +36,7 @@ interface AdContextValue {
 
 const AdContext = createContext<AdContextValue>({
   showAd: () => false,
+  preloadInterstitialIfNeeded: () => {},
   trackLinkOpenAndMaybeShowAd: () => {},
   trackFeedLoadMoreAndMaybeShowAd: () => {},
   setSuppressAppOpen: () => {},
@@ -48,10 +53,8 @@ export function AdProvider({
 }) {
   const interstitialRef = useRef<InterstitialAd | null>(null)
   const interstitialLoadedRef = useRef(false)
-  const interstitialRetryCountRef = useRef(0)
-  const interstitialRetryTimerRef = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null)
+  const interstitialLoadingRef = useRef(false)
+  const pendingPreloadRef = useRef(false)
 
   const appOpenRef = useRef<AppOpenAd | null>(null)
   const appOpenLoadedRef = useRef(false)
@@ -78,9 +81,6 @@ export function AdProvider({
     isMountedRef.current = true
     return () => {
       isMountedRef.current = false
-      if (interstitialRetryTimerRef.current) {
-        clearTimeout(interstitialRetryTimerRef.current)
-      }
       if (appOpenRetryTimerRef.current) {
         clearTimeout(appOpenRetryTimerRef.current)
       }
@@ -102,7 +102,7 @@ export function AdProvider({
         await mobileAds().initialize()
         if (!isMountedRef.current) return
 
-        // 1) Interstitial Ad 설정
+        // 1) Interstitial Ad 인스턴스만 준비 (Show Rate 최적화를 위해 앱 시작 시 무조건 선로딩하지 않음)
         const interstitialUnitId = getInterstitialAdUnitId()
         if (interstitialUnitId) {
           const ad = InterstitialAd.createForAdRequest(interstitialUnitId, {
@@ -112,13 +112,14 @@ export function AdProvider({
 
           const unsubLoaded = ad.addAdEventListener(AdEventType.LOADED, () => {
             interstitialLoadedRef.current = true
-            interstitialRetryCountRef.current = 0
+            interstitialLoadingRef.current = false
             devLog('[AdProvider] Interstitial loaded')
           })
 
           const unsubOpened = ad.addAdEventListener(AdEventType.OPENED, () => {
             isAdPresentingRef.current = true
             interstitialLoadedRef.current = false
+            interstitialLoadingRef.current = false
             useAdStore.getState().recordInterstitialShown()
             if (Platform.OS === 'ios') {
               StatusBar.setHidden(true)
@@ -128,13 +129,9 @@ export function AdProvider({
           const unsubClosed = ad.addAdEventListener(AdEventType.CLOSED, () => {
             isAdPresentingRef.current = false
             interstitialLoadedRef.current = false
+            interstitialLoadingRef.current = false
             if (Platform.OS === 'ios') {
               StatusBar.setHidden(false)
-            }
-            try {
-              ad.load()
-            } catch {
-              // ignore
             }
           })
 
@@ -142,23 +139,8 @@ export function AdProvider({
             AdEventType.ERROR,
             (error) => {
               interstitialLoadedRef.current = false
+              interstitialLoadingRef.current = false
               devWarn('[AdProvider] Interstitial error:', error.message)
-              if (interstitialRetryCountRef.current < MAX_RETRY_ATTEMPTS) {
-                interstitialRetryCountRef.current += 1
-                const backoffMs =
-                  10_000 * 2 ** (interstitialRetryCountRef.current - 1)
-                if (interstitialRetryTimerRef.current) {
-                  clearTimeout(interstitialRetryTimerRef.current)
-                }
-                interstitialRetryTimerRef.current = setTimeout(() => {
-                  if (!isMountedRef.current) return
-                  try {
-                    ad.load()
-                  } catch {
-                    // ignore
-                  }
-                }, backoffMs)
-              }
             }
           )
 
@@ -168,7 +150,17 @@ export function AdProvider({
             unsubClosed,
             unsubError
           )
-          ad.load()
+
+          // SDK 초기화 도중 이미 프리로드 요청이 들어와 있었다면 즉시 1회 로드
+          if (pendingPreloadRef.current) {
+            pendingPreloadRef.current = false
+            interstitialLoadingRef.current = true
+            try {
+              ad.load()
+            } catch {
+              interstitialLoadingRef.current = false
+            }
+          }
         }
 
         // 2) App Open Ad 설정 (환경변수 미설정 시 운영에서 안전하게 비활성)
@@ -304,18 +296,81 @@ export function AdProvider({
     return () => sub.remove()
   }, [enabled])
 
+  const triggerInterstitialLoad = useCallback(() => {
+    if (
+      !enabled ||
+      isAdPresentingRef.current ||
+      interstitialLoadedRef.current ||
+      interstitialLoadingRef.current
+    ) {
+      return
+    }
+    const store = useAdStore.getState()
+    store.resetIfDateChanged()
+    if (useAdStore.getState().todayAdCount >= MAX_DAILY_INTERSTITIAL_ADS) {
+      return
+    }
+
+    const ad = interstitialRef.current
+    if (!ad) {
+      // SDK 초기화 완료 직후 1회 로드되도록 예약
+      pendingPreloadRef.current = true
+      return
+    }
+
+    interstitialLoadingRef.current = true
+    try {
+      ad.load()
+    } catch {
+      interstitialLoadingRef.current = false
+    }
+  }, [enabled])
+
+  const preloadInterstitialIfNeeded = useCallback(
+    (trigger: 'link-open' | 'feed-load') => {
+      if (!enabled) return
+      const store = useAdStore.getState()
+      store.resetIfDateChanged()
+      const {
+        todayAdCount,
+        lastInterstitialAt,
+        linkOpenCount,
+        homeFeedLoadMoreCount,
+      } = useAdStore.getState()
+
+      if (trigger === 'link-open') {
+        if (
+          shouldPreloadLinkReturnInterstitial({
+            upcomingCount: linkOpenCount + 1,
+            todayCount: todayAdCount,
+            lastInterstitialAt,
+          })
+        ) {
+          triggerInterstitialLoad()
+        }
+        return
+      }
+
+      if (
+        shouldPreloadFeedLoadMoreInterstitial({
+          nextCount: homeFeedLoadMoreCount,
+          todayCount: todayAdCount,
+          lastInterstitialAt,
+        })
+      ) {
+        triggerInterstitialLoad()
+      }
+    },
+    [enabled, triggerInterstitialLoad]
+  )
+
   const showAd = useCallback((): boolean => {
     if (!enabled || isAdPresentingRef.current) return false
     const ad = interstitialRef.current
     if (!ad) return false
 
     if (!interstitialLoadedRef.current) {
-      // 로드되지 않았을 때는 일일 한도를 차감하지 않고 재로드만 시도
-      try {
-        ad.load()
-      } catch {
-        // ignore
-      }
+      // 로드되지 않았을 때는 일일 한도를 차감하지 않고 조용히 생략
       return false
     }
 
@@ -383,20 +438,31 @@ export function AdProvider({
         })
       ) {
         scheduleShowAd(delayMs)
+      } else if (
+        shouldPreloadFeedLoadMoreInterstitial({
+          nextCount,
+          todayCount: todayAdCount,
+          lastInterstitialAt,
+        })
+      ) {
+        // 다음 페이지(4·8·12회째) 노출 직전에 미리 1회만 지연 프리로드
+        triggerInterstitialLoad()
       }
     },
-    [enabled, scheduleShowAd]
+    [enabled, scheduleShowAd, triggerInterstitialLoad]
   )
 
   const value = useMemo<AdContextValue>(
     () => ({
       showAd,
+      preloadInterstitialIfNeeded,
       trackLinkOpenAndMaybeShowAd,
       trackFeedLoadMoreAndMaybeShowAd,
       setSuppressAppOpen,
     }),
     [
       showAd,
+      preloadInterstitialIfNeeded,
       trackLinkOpenAndMaybeShowAd,
       trackFeedLoadMoreAndMaybeShowAd,
       setSuppressAppOpen,
