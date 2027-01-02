@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { BottomSheetModal } from '@gorhom/bottom-sheet'
+import { useQueryClient } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import {
   ActivityIndicator,
@@ -46,6 +47,7 @@ const AD_INTERVAL = 6
 export default function NoticesScreen() {
   const { theme } = useTheme()
   const router = useRouter()
+  const queryClient = useQueryClient()
   const { isOnline } = useInternetStatus()
   const { readingMaxWidth, isTabletOrFoldable } = useResponsiveLayout()
   const { trackFeedLoadMoreAndMaybeShowAd } = useAds()
@@ -144,12 +146,15 @@ export default function NoticesScreen() {
     }
     setRefreshing(true)
     try {
-      await refetch()
+      await Promise.all([
+        refetch(),
+        queryClient.refetchQueries({ queryKey: ['notices', 'popular'] }),
+      ])
       showSuccessToast('최신 공지를 불러왔어요')
     } finally {
       setRefreshing(false)
     }
-  }, [isOnline, refetch])
+  }, [isOnline, refetch, queryClient])
 
   const handleEndReached = useCallback(() => {
     if (!isOnline || !hasNextPage || isFetchingNextPage) return

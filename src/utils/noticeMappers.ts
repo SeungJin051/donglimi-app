@@ -42,6 +42,7 @@ function hitToSavedAtTimestamp(hit: AlgoliaNoticeHit): Timestamp {
 export function mapAlgoliaHitToNotice(hit: AlgoliaNoticeHit): Notice {
   const id = hit.objectID ?? ''
   return {
+    docId: id || undefined,
     category: hit.category ?? '',
     content_hash: hit.content_hash ?? id,
     department: hit.department ?? '',
@@ -68,6 +69,7 @@ export function mapFirestoreDocToNotice(
     rawSaved instanceof Timestamp ? rawSaved : Timestamp.fromMillis(0)
 
   return {
+    docId: doc.id,
     category: data.category ?? '',
     content_hash: (data.content_hash as string | undefined) ?? doc.id,
     department: data.department ?? '',

@@ -110,18 +110,25 @@ export const useNotificationCacheStore = create<NotificationCacheState>()(
           },
         })),
       markAllReadInCache: () =>
-        set((state) => ({
-          scopes: {
-            all: {
-              ...state.scopes.all,
-              items: state.scopes.all.items.map((x) => ({
-                ...x,
-                read: true,
-              })),
+        set((state) => {
+          const now = Date.now()
+          return {
+            scopes: {
+              all: {
+                ...state.scopes.all,
+                items: state.scopes.all.items.map((x) => ({
+                  ...x,
+                  read: true,
+                })),
+                cachedAt: now,
+              },
+              unread: {
+                ...initialScope(),
+                cachedAt: now,
+              },
             },
-            unread: initialScope(),
-          },
-        })),
+          }
+        }),
       removeItem: (scope, id) =>
         set((state) => ({
           scopes: {

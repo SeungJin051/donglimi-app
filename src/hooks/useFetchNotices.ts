@@ -82,16 +82,22 @@ const fetchNoticesPage = async ({
   }
 }
 
-export const useFetchNotices = (limitCount = 10) => {
+export const useFetchNotices = (
+  limitCount = 10,
+  options?: { ignoreCategoryFilter?: boolean }
+) => {
   const { selectedCategory } = useCategoryFilterStore()
-  const categoryKey = selectedCategory ?? 'all'
+  const effectiveCategory = options?.ignoreCategoryFilter
+    ? undefined
+    : selectedCategory || undefined
+  const categoryKey = effectiveCategory ?? 'all'
 
   return useInfiniteQuery({
     queryKey: ['notices', 'list', categoryKey, limitCount],
     queryFn: async ({ pageParam }) =>
       fetchNoticesPage({
         pageParam: pageParam as QueryDocumentSnapshot<DocumentData> | undefined,
-        category: selectedCategory || undefined,
+        category: effectiveCategory,
         limitCount,
       }),
     initialPageParam: undefined as

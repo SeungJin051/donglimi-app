@@ -1,7 +1,7 @@
-import React, { useCallback, useState } from 'react'
+import React, { useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import { useFocusEffect, useRouter } from 'expo-router'
+import { useRouter } from 'expo-router'
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import {
   Alert,
@@ -66,14 +66,6 @@ export default function SuggestionScreen() {
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [submitting, setSubmitting] = useState(false)
-
-  useFocusEffect(
-    useCallback(() => {
-      setSelectedType(null)
-      setTitle('')
-      setContent('')
-    }, [])
-  )
 
   const cleanedTitle = sanitizeUserText(title, 100)
   const cleanedContent = sanitizeUserText(content, 1000, {

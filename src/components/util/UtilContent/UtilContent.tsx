@@ -1,8 +1,14 @@
-import React, { useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
-import { Image, ScrollView, TouchableOpacity, View } from 'react-native'
+import {
+  Image,
+  RefreshControl,
+  ScrollView,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 
 import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
 import { CenterAdCard } from '@/components/notice/CenterAdCard/CenterAdCard'
@@ -14,22 +20,28 @@ import {
 import { formatSemesterLabel, getDDayAccentColor } from '@/constants/schedule'
 import { quickItem } from '@/constants/utilContent'
 import { useFetchNotices } from '@/hooks/useFetchNotices'
+import { useInternetStatus } from '@/hooks/useInternetStatus'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { useScheduleReminderToggle } from '@/hooks/useScheduleReminderToggle'
 import { useUnifiedSchedules } from '@/hooks/useUnifiedSchedules'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
+import { useReadNoticeStore } from '@/store/readNoticeStore'
 import { useReminderStore } from '@/store/reminderStore'
+import { useScrapStore } from '@/store/scrapStore'
 import { pressOpacity, radius, useTheme } from '@/theme'
 import { getRelativeOrFormattedDate } from '@/utils/dateUtils'
 import { getDepartmentTone } from '@/utils/departmentStyles'
 import { registerTabScrollRef } from '@/utils/scrollRefs'
+import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
 export const UtilContent = () => {
   const { theme } = useTheme()
   const router = useRouter()
+  const { isOnline } = useInternetStatus()
   const { isDualPane, dualMaxWidth, horizontalPadding } = useResponsiveLayout()
   const { openUrl, openNotice } = useInAppBrowser()
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     registerTabScrollRef('index', scrollRef)
@@ -47,8 +59,33 @@ export const UtilContent = () => {
   } = useUnifiedSchedules()
 
   const handleToggleReminder = useScheduleReminderToggle()
-  const { data: noticesData } = useFetchNotices(6)
+  // 공지 탭 학과 필터와 무관하게 전체 최신 공지를 조회 (공지 탭 전체 캐시와 키 공유)
+  const { data: noticesData, refetch: refetchNotices } = useFetchNotices(12, {
+    ignoreCategoryFilter: true,
+  })
   const reminders = useReminderStore((s) => s.reminders)
+  const readHashes = useReadNoticeStore((s) => s.readHashes)
+  const scraps = useScrapStore((s) => s.scraps)
+
+  const readHashSet = useMemo(() => new Set(readHashes), [readHashes])
+  const scrapedHashSet = useMemo(
+    () => new Set(scraps.map((s) => s.notice.content_hash)),
+    [scraps]
+  )
+
+  const handleRefresh = useCallback(async () => {
+    if (!isOnline) {
+      showInfoToast('오프라인 상태예요', '인터넷 연결을 확인해 주세요.')
+      return
+    }
+    setRefreshing(true)
+    try {
+      await Promise.all([refetch(), refetchNotices()])
+      showSuccessToast('최신 정보를 불러왔어요')
+    } finally {
+      setRefreshing(false)
+    }
+  }, [isOnline, refetch, refetchNotices])
 
   const heroItem = allUpcoming[0] ?? null
   const secondaryItems = useMemo(() => allUpcoming.slice(1, 3), [allUpcoming])
@@ -371,6 +408,8 @@ export const UtilContent = () => {
           {latestNotices.map((notice) => {
             const dateLabel = getRelativeOrFormattedDate(notice.saved_at)
             const deptTone = getDepartmentTone(notice.department, theme)
+            const isRead = readHashSet.has(notice.content_hash)
+            const isScraped = scrapedHashSet.has(notice.content_hash)
             return (
               <TouchableOpacity
                 key={notice.content_hash}
@@ -383,31 +422,47 @@ export const UtilContent = () => {
                 }}
               >
                 <View className="mb-1.5 flex-row items-center justify-between">
-                  <View
-                    className="max-w-[75%] rounded-full px-2.5 py-0.5"
-                    style={{ backgroundColor: deptTone.bg }}
-                  >
-                    <AppText
-                      variant="caption12"
-                      color={deptTone.text}
-                      numberOfLines={1}
+                  <View className="flex-1 flex-row items-center gap-2 pr-2">
+                    <View
+                      className="max-w-[75%] rounded-full px-2.5 py-0.5"
+                      style={{ backgroundColor: deptTone.bg }}
                     >
-                      {notice.department || '일반공지'}
-                    </AppText>
+                      <AppText
+                        variant="caption12"
+                        color={deptTone.text}
+                        numberOfLines={1}
+                      >
+                        {notice.department || '일반공지'}
+                      </AppText>
+                    </View>
+                    {isRead && (
+                      <AppText variant="caption12" color={theme.text.disable}>
+                        · 읽음
+                      </AppText>
+                    )}
                   </View>
-                  {dateLabel ? (
-                    <AppText
-                      variant="caption12"
-                      color={theme.text.disable}
-                      tabular
-                    >
-                      {dateLabel}
-                    </AppText>
-                  ) : null}
+                  <View className="flex-row items-center gap-2">
+                    {dateLabel ? (
+                      <AppText
+                        variant="caption12"
+                        color={theme.text.disable}
+                        tabular
+                      >
+                        {dateLabel}
+                      </AppText>
+                    ) : null}
+                    {isScraped && (
+                      <Ionicons
+                        name="bookmark"
+                        size={13}
+                        color={theme.brand.normal}
+                      />
+                    )}
+                  </View>
                 </View>
                 <AppText
-                  variant="body15Bold"
-                  color={theme.text.strong}
+                  variant={isRead ? 'body15' : 'body15Bold'}
+                  color={isRead ? theme.text.alternative : theme.text.strong}
                   numberOfLines={1}
                 >
                   {notice.title}
@@ -427,6 +482,14 @@ export const UtilContent = () => {
         paddingTop: 18,
         paddingBottom: LIQUID_TAB_BAR_CLEARANCE + 28,
       }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void handleRefresh()}
+          tintColor={theme.brand.normal}
+          colors={[theme.brand.normal]}
+        />
+      }
       showsVerticalScrollIndicator
       indicatorStyle={theme.isDark ? 'white' : 'black'}
       scrollIndicatorInsets={{ bottom: LIQUID_TAB_BAR_CLEARANCE }}

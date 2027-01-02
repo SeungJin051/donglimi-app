@@ -15,6 +15,30 @@ Notifications.setNotificationHandler({
   }),
 })
 
+export async function resolveExpoPushToken(): Promise<string | null> {
+  try {
+    if (!Device.isDevice) return null
+    const { status } = await Notifications.getPermissionsAsync()
+    if (status !== 'granted') return null
+
+    const constantsTyped = Constants as unknown as {
+      easConfig?: { projectId?: string }
+      expoConfig?: { extra?: { eas?: { projectId?: string } } }
+    }
+    const projectId =
+      constantsTyped?.easConfig?.projectId ||
+      constantsTyped?.expoConfig?.extra?.eas?.projectId
+
+    const tokenResponse = projectId
+      ? await Notifications.getExpoPushTokenAsync({ projectId })
+      : await Notifications.getExpoPushTokenAsync()
+
+    return tokenResponse?.data ?? null
+  } catch {
+    return null
+  }
+}
+
 export function usePushNotifications() {
   const requestPushPermission = useCallback(async () => {
     try {
@@ -70,27 +94,7 @@ export function usePushNotifications() {
   }, [])
 
   const getPushToken = useCallback(async (): Promise<string | null> => {
-    try {
-      if (!Device.isDevice) return null
-      const { status } = await Notifications.getPermissionsAsync()
-      if (status !== 'granted') return null
-
-      const constantsTyped = Constants as unknown as {
-        easConfig?: { projectId?: string }
-        expoConfig?: { extra?: { eas?: { projectId?: string } } }
-      }
-      const projectId =
-        constantsTyped?.easConfig?.projectId ||
-        constantsTyped?.expoConfig?.extra?.eas?.projectId
-
-      const tokenResponse = projectId
-        ? await Notifications.getExpoPushTokenAsync({ projectId })
-        : await Notifications.getExpoPushTokenAsync()
-
-      return tokenResponse?.data ?? null
-    } catch {
-      return null
-    }
+    return resolveExpoPushToken()
   }, [])
 
   const handleToggleNotification = useCallback(

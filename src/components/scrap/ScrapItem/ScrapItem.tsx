@@ -1,19 +1,15 @@
-import React, { useCallback, useRef } from 'react'
+import React, { useCallback } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
-import * as Haptics from 'expo-haptics'
 import { TouchableOpacity, View } from 'react-native'
 
 import { AppText } from '@/components/ui/primitives'
-import { useInternetStatus } from '@/hooks/useInternetStatus'
+import { useToggleScrap } from '@/hooks/useToggleScrap'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
-import { useScrapStore, type Scrap } from '@/store/scrapStore'
+import type { Scrap } from '@/store/scrapStore'
 import { pressOpacity, useTheme } from '@/theme'
 import { getFormattedDate } from '@/utils/dateUtils'
 import { getDepartmentTone } from '@/utils/departmentStyles'
-import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
-import { devWarn } from '@/utils/security'
-import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
 interface ScrapItemProps {
   item: Scrap
@@ -23,41 +19,20 @@ export const ScrapItem = React.memo(function ScrapItem({
   item,
 }: ScrapItemProps) {
   const { theme } = useTheme()
-  const { isOnline } = useInternetStatus()
   const { openNotice } = useInAppBrowser()
-  const isDeletingRef = useRef(false)
+  const { toggleScrap } = useToggleScrap()
 
   const notice = item.notice
   const departmentTone = getDepartmentTone(notice.department, theme)
   const formattedDate = getFormattedDate(notice.saved_at)
 
-  const handleDelete = useCallback(async () => {
-    if (isDeletingRef.current) return
-    isDeletingRef.current = true
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {})
-
-    const { removeScrap, addScrap } = useScrapStore.getState()
-    removeScrap(item)
-
-    try {
-      if (!isOnline) {
-        await enqueueScrapDelta(notice.content_hash, -1, notice.target_id)
-      } else {
-        await applyNoticeScrapDelta({
-          contentHash: notice.content_hash,
-          targetId: notice.target_id,
-          delta: -1,
-        })
-      }
-      showSuccessToast('스크랩에서 삭제했어요')
-    } catch (error) {
-      devWarn('[ScrapItem] remove failed:', error)
-      addScrap(item)
-      showInfoToast('스크랩을 삭제하지 못했어요', '잠시 후 다시 시도해 주세요.')
-    } finally {
-      isDeletingRef.current = false
-    }
-  }, [item, isOnline, notice.content_hash, notice.target_id])
+  const handleDelete = useCallback(() => {
+    toggleScrap(notice, {
+      action: 'remove',
+      scrapItem: item,
+      removeToast: '스크랩에서 삭제했어요',
+    })
+  }, [toggleScrap, notice, item])
 
   const handleOpen = useCallback(() => {
     openNotice(notice, { trackAdOnClose: true })
@@ -96,7 +71,7 @@ export const ScrapItem = React.memo(function ScrapItem({
         </View>
 
         <TouchableOpacity
-          onPress={() => void handleDelete()}
+          onPress={handleDelete}
           activeOpacity={pressOpacity.icon}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityLabel="스크랩 해제"

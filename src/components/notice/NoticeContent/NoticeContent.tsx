@@ -1,10 +1,10 @@
-import React, { useCallback, useMemo, useRef } from 'react'
+import React, { useCallback, useMemo } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import { TouchableOpacity, View } from 'react-native'
 
 import { AppText } from '@/components/ui/primitives'
-import { useInternetStatus } from '@/hooks/useInternetStatus'
+import { useToggleScrap } from '@/hooks/useToggleScrap'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
 import { matchInterestKeywords, useKeywordStore } from '@/store/keywordStore'
 import { useReadNoticeStore } from '@/store/readNoticeStore'
@@ -13,10 +13,6 @@ import { pressOpacity, useTheme } from '@/theme'
 import { Notice } from '@/types/notice.type'
 import { getRelativeOrFormattedDate } from '@/utils/dateUtils'
 import { getDepartmentTone } from '@/utils/departmentStyles'
-import { hapticMedium } from '@/utils/haptics'
-import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
-import { devWarn } from '@/utils/security'
-import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
 interface NoticeContentProps {
   item: Notice
@@ -26,9 +22,8 @@ export const NoticeContent = React.memo(function NoticeContent({
   item,
 }: NoticeContentProps) {
   const { theme } = useTheme()
-  const { isOnline } = useInternetStatus()
   const { openNotice } = useInAppBrowser()
-  const isMutatingScrapRef = useRef(false)
+  const { toggleScrap } = useToggleScrap()
 
   // 원자적 셀렉터: 해당 아이템의 스크랩·읽음 상태가 바뀔 때만 리렌더
   const isScraped = useScrapStore((s) =>
@@ -54,64 +49,13 @@ export const NoticeContent = React.memo(function NoticeContent({
   const hasFooterMeta =
     (item.tags && item.tags.length > 0) || item.scrap_count > 0
 
-  const handleToggleScrap = useCallback(
-    async (action: 'add' | 'remove') => {
-      if (isMutatingScrapRef.current) return
-      isMutatingScrapRef.current = true
-      hapticMedium()
-
-      const { addScrap, removeScrap } = useScrapStore.getState()
-      const delta: 1 | -1 = action === 'add' ? 1 : -1
-
-      // 낙관적 UI 업데이트
-      if (action === 'add') {
-        addScrap({ notice: item })
-      } else {
-        removeScrap({ notice: item })
-      }
-
-      try {
-        if (!isOnline) {
-          await enqueueScrapDelta(item.content_hash, delta, item.target_id)
-        } else {
-          await applyNoticeScrapDelta({
-            contentHash: item.content_hash,
-            targetId: item.target_id,
-            delta,
-          })
-        }
-        showSuccessToast(
-          action === 'add'
-            ? '내 스크랩에 추가했어요'
-            : '내 스크랩에서 삭제했어요'
-        )
-      } catch (error) {
-        devWarn('[NoticeContent] scrap update failed:', error)
-        if (action === 'add') {
-          removeScrap({ notice: item })
-        } else {
-          addScrap({ notice: item })
-        }
-        showInfoToast(
-          action === 'add'
-            ? '스크랩을 추가하지 못했어요'
-            : '스크랩을 삭제하지 못했어요',
-          '일시적인 오류예요. 잠시 후 다시 시도해 주세요.'
-        )
-      } finally {
-        isMutatingScrapRef.current = false
-      }
-    },
-    [item, isOnline]
-  )
-
   const handleAddScrap = useCallback(
-    () => void handleToggleScrap('add'),
-    [handleToggleScrap]
+    () => toggleScrap(item, { action: 'add' }),
+    [toggleScrap, item]
   )
   const handleRemoveScrap = useCallback(
-    () => void handleToggleScrap('remove'),
-    [handleToggleScrap]
+    () => toggleScrap(item, { action: 'remove' }),
+    [toggleScrap, item]
   )
 
   const handleOpen = useCallback(() => {

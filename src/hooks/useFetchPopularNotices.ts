@@ -17,7 +17,8 @@ import { mapFirestoreDocToNotice } from '@/utils/noticeMappers'
 const SEMESTER_2026_2_START_MS = new Date('2026-08-01T00:00:00+09:00').getTime()
 // 장기 운영 시에도 과거 학기 공지가 고착되지 않도록 최근 180일 롤링 윈도우와 더 최신 시점을 적용
 const ROLLING_WINDOW_MS = 180 * 24 * 60 * 60 * 1000
-const CANDIDATE_LIMIT = 60
+// 2025년 구 공지가 상위 55건 이상을 점유하므로 최신 2026~2027 공지가 잘리지 않도록 충분한 후보군 확보
+const CANDIDATE_LIMIT = 150
 
 async function fetchPopularNotices(maxCount: number): Promise<Notice[]> {
   const firestoreDb = requireDb()

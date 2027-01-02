@@ -1,16 +1,22 @@
-import React, { useEffect, useMemo, useRef } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import { BottomSheetModal } from '@gorhom/bottom-sheet'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { useRouter } from 'expo-router'
-import { Alert, ScrollView, TouchableOpacity, View } from 'react-native'
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 
 import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
 import { KeywordManageSheet } from '@/components/notice/KeywordManageSheet/KeywordManageSheet'
 import { BottomSheetBackdropComponent } from '@/components/ui/BottomSheetBackdropComponent/BottomSheetBackdropComponent'
 import { AppText, SegmentedControl } from '@/components/ui/primitives'
-import { useAppVersionCheck } from '@/hooks/useAppVersionCheck'
+import { compareSemver, useAppVersionCheck } from '@/hooks/useAppVersionCheck'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { useAdStore } from '@/store/adStore'
 import { useCategoryFilterStore } from '@/store/categoryFilterStore'
@@ -86,6 +92,7 @@ export default function SettingContent() {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const keywordSheetRef = useRef<BottomSheetModal>(null)
   const keywordSnapPoints = useMemo(() => ['72%'], [])
+  const [isCheckingVersion, setIsCheckingVersion] = useState(false)
 
   useEffect(() => {
     registerTabScrollRef('setting', scrollRef)
@@ -141,6 +148,7 @@ export default function SettingContent() {
   }
 
   const handleVersionPress = async () => {
+    if (isCheckingVersion) return
     if (hasUpdate) {
       Alert.alert(
         '새 버전 업데이트',
@@ -155,14 +163,27 @@ export default function SettingContent() {
       )
       return
     }
-    const res = await refetchVersion()
-    if (
-      res.data?.latest_version &&
-      res.data.latest_version !== currentVersion
-    ) {
-      void openStorePage(storeUrl)
-    } else {
-      showInfoToast(`최신 버전(v${currentVersion})을 사용 중이에요`)
+    setIsCheckingVersion(true)
+    try {
+      const res = await refetchVersion()
+      const fetchedLatest = res.data?.latest_version
+      if (fetchedLatest && compareSemver(currentVersion, fetchedLatest) < 0) {
+        Alert.alert(
+          '새 버전 업데이트',
+          `현재 v${currentVersion} → 최신 v${fetchedLatest} 버전이 출시되었어요. 스토어로 이동할까요?`,
+          [
+            { text: '나중에', style: 'cancel' },
+            {
+              text: '업데이트',
+              onPress: () => void openStorePage(storeUrl),
+            },
+          ]
+        )
+      } else {
+        showInfoToast(`최신 버전(v${currentVersion})을 사용 중이에요`)
+      }
+    } finally {
+      setIsCheckingVersion(false)
     }
   }
 
@@ -426,6 +447,7 @@ export default function SettingContent() {
           ))}
           <TouchableOpacity
             activeOpacity={pressOpacity.row}
+            disabled={isCheckingVersion}
             onPress={() => void handleVersionPress()}
             className="flex-row items-center justify-between py-3.5"
           >
@@ -440,15 +462,19 @@ export default function SettingContent() {
               </AppText>
             </View>
             <View className="flex-row items-center gap-2">
-              {hasUpdate && (
-                <View
-                  className="rounded-full px-2 py-0.5"
-                  style={{ backgroundColor: theme.brand.weak }}
-                >
-                  <AppText variant="caption10Bold" color={theme.brand.strong}>
-                    업데이트
-                  </AppText>
-                </View>
+              {isCheckingVersion ? (
+                <ActivityIndicator size="small" color={theme.brand.normal} />
+              ) : (
+                hasUpdate && (
+                  <View
+                    className="rounded-full px-2 py-0.5"
+                    style={{ backgroundColor: theme.brand.weak }}
+                  >
+                    <AppText variant="caption10Bold" color={theme.brand.strong}>
+                      업데이트
+                    </AppText>
+                  </View>
+                )
               )}
               <AppText variant="body14Bold" color={theme.brand.strong} tabular>
                 v{currentVersion}

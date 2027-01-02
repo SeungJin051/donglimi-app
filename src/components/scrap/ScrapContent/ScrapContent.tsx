@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Ionicons } from '@expo/vector-icons'
 import { BottomSheetModal } from '@gorhom/bottom-sheet'
@@ -36,6 +36,13 @@ export function ScrapContent() {
     })
     return Array.from(set).sort()
   }, [scraps])
+
+  // 선택된 학과 필터의 마지막 스크랩이 삭제되면 자동으로 전체 보기로 복귀
+  useEffect(() => {
+    if (selectedDepartment && !departments.includes(selectedDepartment)) {
+      setSelectedDepartment(null)
+    }
+  }, [selectedDepartment, departments])
 
   const filteredScraps = useFilteredAndSortedScraps(
     scraps,

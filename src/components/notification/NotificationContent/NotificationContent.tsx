@@ -72,6 +72,7 @@ export function NotificationContent() {
     setRefreshing(true)
     try {
       await reload()
+      showSuccessToast('최신 알림을 불러왔어요')
     } finally {
       setRefreshing(false)
     }
@@ -80,11 +81,11 @@ export function NotificationContent() {
   const handleDeleteOne = useCallback(
     async (id: string) => {
       if (!ensureOnline()) return
+      showSuccessToast('알림을 삭제했어요')
       try {
         await deleteNotification(id)
-        showSuccessToast('알림을 삭제했어요')
       } catch {
-        showInfoToast('알림 삭제에 실패했어요')
+        showInfoToast('알림 삭제에 실패했어요', '잠시 후 다시 시도해 주세요.')
       }
     },
     [ensureOnline, deleteNotification]
@@ -93,9 +94,13 @@ export function NotificationContent() {
   const handleMarkAllRead = useCallback(async () => {
     if (unreadCount === 0) return
     if (!ensureOnline()) return
-    await markAllAsRead()
-    Notifications.setBadgeCountAsync(0).catch(() => {})
     showSuccessToast('모든 알림을 읽음 처리했어요')
+    Notifications.setBadgeCountAsync(0).catch(() => {})
+    try {
+      await markAllAsRead()
+    } catch {
+      showInfoToast('읽음 처리에 실패했어요', '잠시 후 다시 시도해 주세요.')
+    }
   }, [unreadCount, ensureOnline, markAllAsRead])
 
   const handleDeleteAll = useCallback(() => {
@@ -110,11 +115,14 @@ export function NotificationContent() {
           text: '삭제',
           style: 'destructive',
           onPress: async () => {
+            showSuccessToast('알림을 모두 삭제했어요')
             try {
               await deleteAllNotifications()
-              showSuccessToast('알림을 모두 삭제했어요')
             } catch {
-              showInfoToast('삭제 중 문제가 발생했어요')
+              showInfoToast(
+                '삭제 중 문제가 발생했어요',
+                '잠시 후 다시 시도해 주세요.'
+              )
             }
           },
         },
@@ -122,15 +130,24 @@ export function NotificationContent() {
     )
   }, [items.length, ensureOnline, selectedTab, deleteAllNotifications])
 
+  const handleMarkOneRead = useCallback(
+    (id: string) => {
+      void markAsRead(id).catch(() => {
+        showInfoToast('읽음 처리에 실패했어요', '잠시 후 다시 시도해 주세요.')
+      })
+    },
+    [markAsRead]
+  )
+
   const renderItem = useCallback(
     ({ item }: { item: PushNotificationItem }) => (
       <NotificationItem
         item={item}
-        onMarkRead={(id) => void markAsRead(id)}
+        onMarkRead={handleMarkOneRead}
         onDelete={(id) => void handleDeleteOne(id)}
       />
     ),
-    [markAsRead, handleDeleteOne]
+    [handleMarkOneRead, handleDeleteOne]
   )
 
   const keyExtractor = useCallback((item: PushNotificationItem) => item.id, [])
