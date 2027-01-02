@@ -3,7 +3,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Ionicons } from '@expo/vector-icons'
 import { BottomSheetModal } from '@gorhom/bottom-sheet'
 import { useRouter } from 'expo-router'
-import { Alert, ScrollView, TouchableOpacity, View } from 'react-native'
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  TouchableOpacity,
+  View,
+} from 'react-native'
 
 import { LIQUID_TAB_BAR_CLEARANCE } from '@/components/layout/LiquidTabBar/LiquidTabBar'
 import {
@@ -24,6 +30,7 @@ import {
   MIN_CALENDAR_YEAR,
   WEEKDAYS,
 } from '@/constants/schedule'
+import { useInternetStatus } from '@/hooks/useInternetStatus'
 import { useResponsiveLayout } from '@/hooks/useResponsiveLayout'
 import { useScheduleReminderToggle } from '@/hooks/useScheduleReminderToggle'
 import {
@@ -36,9 +43,13 @@ import { useScheduleStore } from '@/store/scheduleStore'
 import { pressOpacity, radius, useTheme } from '@/theme'
 import { formatDotDate, parseDateKey, toDateKey } from '@/utils/dDay'
 import { hapticSelection } from '@/utils/haptics'
-import { cancelLocalReminder } from '@/utils/localReminders'
+import {
+  buildAcademicReminderDate,
+  cancelLocalReminder,
+  scheduleLocalReminder,
+} from '@/utils/localReminders'
 import { registerTabScrollRef } from '@/utils/scrollRefs'
-import { showSuccessToast } from '@/utils/toastUtils'
+import { showInfoToast, showSuccessToast } from '@/utils/toastUtils'
 
 type ScheduleFilter = 'all' | 'mine' | 'school'
 
@@ -71,9 +82,11 @@ function buildMonthGrid(year: number, monthIndex: number): (Date | null)[] {
 export function ScheduleContent() {
   const { theme } = useTheme()
   const router = useRouter()
+  const { isOnline } = useInternetStatus()
   const { isDualPane, dualMaxWidth, horizontalPadding } = useResponsiveLayout()
   const { openUrl } = useInAppBrowser()
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     registerTabScrollRef('schedule', scrollRef)
@@ -264,6 +277,20 @@ export function ScheduleContent() {
     addSheetRef.current?.present()
   }, [])
 
+  const handleRefresh = useCallback(async () => {
+    if (!isOnline) {
+      showInfoToast('오프라인 상태예요', '인터넷 연결을 확인해 주세요.')
+      return
+    }
+    setRefreshing(true)
+    try {
+      await refetch()
+      showSuccessToast('학사일정을 새로고침했어요')
+    } finally {
+      setRefreshing(false)
+    }
+  }, [isOnline, refetch])
+
   const handleSavePersonalSchedule = useCallback(
     (payload: {
       id?: string
@@ -279,7 +306,36 @@ export function ScheduleContent() {
           endDate: payload.endDate,
           memo: payload.memo,
         })
-        showSuccessToast('내 마감 일정을 수정했어요')
+
+        // 활성 리마인더가 있는 내 마감 일정의 날짜/제목이 바뀌면 리마인더도 함께 동기화
+        const reminderKey = `personal:${payload.id}`
+        const existingReminder =
+          useReminderStore.getState().reminders[reminderKey]
+        if (existingReminder && existingReminder.triggerAt > Date.now()) {
+          const parsedEnd = parseDateKey(payload.endDate)
+          const nextTrigger = parsedEnd
+            ? buildAcademicReminderDate(parsedEnd)
+            : null
+          if (parsedEnd && nextTrigger) {
+            showSuccessToast('내 마감 일정과 리마인더를 수정했어요')
+            void scheduleLocalReminder({
+              key: reminderKey,
+              title: '내일 마감이에요',
+              body: `${payload.title} · ${formatDotDate(parsedEnd)} 마감`,
+              triggerDate: nextTrigger,
+              type: 'academic',
+              link: existingReminder.link,
+            })
+          } else {
+            showSuccessToast(
+              '내 마감 일정을 수정했어요',
+              '기존 리마인더는 알림 시각이 지나 자동 취소되었어요.'
+            )
+            void cancelLocalReminder(reminderKey)
+          }
+        } else {
+          showSuccessToast('내 마감 일정을 수정했어요')
+        }
       } else {
         addSchedule({
           title: payload.title,
@@ -811,6 +867,14 @@ export function ScheduleContent() {
           paddingTop: 14,
           paddingBottom: LIQUID_TAB_BAR_CLEARANCE + 28,
         }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={theme.brand.normal}
+            colors={[theme.brand.normal]}
+          />
+        }
         showsVerticalScrollIndicator
         indicatorStyle={theme.isDark ? 'white' : 'black'}
         scrollIndicatorInsets={{ bottom: LIQUID_TAB_BAR_CLEARANCE }}

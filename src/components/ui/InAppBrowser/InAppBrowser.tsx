@@ -26,7 +26,7 @@ import type {
 
 import { toastConfig } from '@/components/ui/CustomToast/CustomToast'
 import { AppText, Button, Chip } from '@/components/ui/primitives'
-import { useInternetStatus } from '@/hooks/useInternetStatus'
+import { useToggleScrap } from '@/hooks/useToggleScrap'
 import { useReminderStore } from '@/store/reminderStore'
 import { useScheduleStore } from '@/store/scheduleStore'
 import { useScrapStore } from '@/store/scrapStore'
@@ -37,9 +37,7 @@ import {
   cancelLocalReminder,
   scheduleLocalReminder,
 } from '@/utils/localReminders'
-import { applyNoticeScrapDelta, enqueueScrapDelta } from '@/utils/scrapSync'
 import {
-  devWarn,
   getSafeHostname,
   isAllowedExternalScheme,
   isLibraryDomain,
@@ -121,10 +119,10 @@ export default function InAppBrowser({
 }: InAppBrowserProps) {
   const { theme } = useTheme()
   const insets = useSafeAreaInsets()
-  const { isOnline } = useInternetStatus()
+  const { toggleScrap } = useToggleScrap()
 
   const webViewRef = useRef<WebViewHandle>(null)
-  const isMutatingScrapRef = useRef(false)
+  const isMutatingReminderRef = useRef(false)
   const [canGoBack, setCanGoBack] = useState(false)
   const [canGoForward, setCanGoForward] = useState(false)
   const [currentUrl, setCurrentUrl] = useState<string | null>(url)
@@ -147,8 +145,6 @@ export default function InAppBrowser({
       ? s.scraps.some((x) => x.notice.content_hash === notice.content_hash)
       : false
   )
-  const addScrap = useScrapStore((s) => s.addScrap)
-  const removeScrap = useScrapStore((s) => s.removeScrap)
   const addPersonalSchedule = useScheduleStore((s) => s.addSchedule)
 
   const reminderKey = notice ? `notice:${notice.content_hash}` : null
@@ -228,95 +224,95 @@ export default function InAppBrowser({
     }
   }, [activeUrl, pageTitle, initialTitle])
 
-  const handleToggleScrap = useCallback(async () => {
-    if (!notice || isMutatingScrapRef.current) return
-    isMutatingScrapRef.current = true
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {})
-    const removing = isScraped
-
-    if (removing) {
-      removeScrap({ notice })
-    } else {
-      addScrap({ notice })
-    }
-
-    const delta: 1 | -1 = removing ? -1 : 1
-    try {
-      if (!isOnline) {
-        await enqueueScrapDelta(notice.content_hash, delta, notice.target_id)
-      } else {
-        await applyNoticeScrapDelta({
-          contentHash: notice.content_hash,
-          targetId: notice.target_id,
-          delta,
-        })
-      }
-      showSuccessToast(
-        removing ? '스크랩에서 삭제했어요' : '내 스크랩에 저장했어요'
-      )
-    } catch (error) {
-      devWarn('[InAppBrowser] scrap sync failed:', error)
-      if (removing) {
-        addScrap({ notice })
-      } else {
-        removeScrap({ notice })
-      }
-      showInfoToast('스크랩을 변경하지 못했어요', '잠시 후 다시 시도해 주세요.')
-    } finally {
-      isMutatingScrapRef.current = false
-    }
-  }, [notice, isScraped, addScrap, removeScrap, isOnline])
+  const handleToggleScrap = useCallback(() => {
+    if (!notice) return
+    toggleScrap(notice, {
+      addToast: '내 스크랩에 저장했어요',
+      removeToast: '스크랩에서 삭제했어요',
+    })
+  }, [notice, toggleScrap])
 
   const handleScheduleNoticeReminder = useCallback(
     async (hoursFromNow: number, label: string) => {
-      if (!notice || !reminderKey) return
-      const triggerDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000)
-      if (hoursFromNow >= 24) {
-        triggerDate.setHours(9, 0, 0, 0)
-      }
-      const result = await scheduleLocalReminder({
-        key: reminderKey,
-        title: '다시 볼 공지가 있어요',
-        body: notice.title,
-        triggerDate,
-        type: 'notice',
-        link: notice.link,
-      })
-      setShowReminderSheet(false)
-      if (result.ok) {
-        Haptics.notificationAsync(
-          Haptics.NotificationFeedbackType.Success
-        ).catch(() => {})
-        showSuccessToast(`${label}에 다시 알려드릴게요`)
-      } else if (result.reason === 'permission') {
-        Alert.alert(
-          '알림 권한 필요',
-          '기기 설정에서 알림 권한을 허용하면 리마인더를 받을 수 있어요.',
-          [
-            { text: '취소', style: 'cancel' },
-            {
-              text: '설정 열기',
-              onPress: () => {
-                Linking.openSettings().catch(() => {})
-              },
-            },
-          ]
-        )
-      } else {
-        showInfoToast(
-          '리마인더를 등록하지 못했어요',
-          '잠시 후 다시 시도해 주세요.'
-        )
+      if (!notice || !reminderKey || isMutatingReminderRef.current) return
+      isMutatingReminderRef.current = true
+      try {
+        const triggerDate = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000)
+        if (hoursFromNow >= 24) {
+          triggerDate.setHours(9, 0, 0, 0)
+        }
+
+        const prevReminder = useReminderStore.getState().reminders[reminderKey]
+        // 시트를 즉시 닫고 알람 아이콘을 낙관적으로 활성화
+        setShowReminderSheet(false)
+        useReminderStore.getState().setReminder({
+          key: reminderKey,
+          notificationId: 'pending',
+          title: notice.title,
+          triggerAt: triggerDate.getTime(),
+          type: 'notice',
+          link: notice.link,
+        })
+
+        const result = await scheduleLocalReminder({
+          key: reminderKey,
+          title: '다시 볼 공지가 있어요',
+          body: notice.title,
+          triggerDate,
+          type: 'notice',
+          link: notice.link,
+          previousNotificationId: prevReminder?.notificationId,
+        })
+
+        if (result.ok) {
+          Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Success
+          ).catch(() => {})
+          showSuccessToast(`${label}에 다시 알려드릴게요`)
+        } else {
+          if (prevReminder) {
+            useReminderStore.getState().setReminder(prevReminder)
+          } else {
+            useReminderStore.getState().removeReminder(reminderKey)
+          }
+          if (result.reason === 'permission') {
+            Alert.alert(
+              '알림 권한 필요',
+              '기기 설정에서 알림 권한을 허용하면 리마인더를 받을 수 있어요.',
+              [
+                { text: '취소', style: 'cancel' },
+                {
+                  text: '설정 열기',
+                  onPress: () => {
+                    Linking.openSettings().catch(() => {})
+                  },
+                },
+              ]
+            )
+          } else {
+            showInfoToast(
+              '리마인더를 등록하지 못했어요',
+              '잠시 후 다시 시도해 주세요.'
+            )
+          }
+        }
+      } finally {
+        isMutatingReminderRef.current = false
       }
     },
     [notice, reminderKey]
   )
 
   const handleCancelReminder = useCallback(async () => {
-    if (!reminderKey) return
-    await cancelLocalReminder(reminderKey)
-    setShowReminderSheet(false)
-    showSuccessToast('리마인더를 취소했어요')
+    if (!reminderKey || isMutatingReminderRef.current) return
+    isMutatingReminderRef.current = true
+    try {
+      setShowReminderSheet(false)
+      showSuccessToast('리마인더를 취소했어요')
+      await cancelLocalReminder(reminderKey)
+    } finally {
+      isMutatingReminderRef.current = false
+    }
   }, [reminderKey])
 
   const openDeadlineSheet = useCallback(() => {
@@ -1191,11 +1187,13 @@ export default function InAppBrowser({
           </View>
         )}
 
-        {/* 모달 최상위 Toast 컨테이너 (루트 Toast는 Modal 뒤에 가려지므로 내부에 별도 배치) */}
-        <Toast
-          config={toastConfig}
-          bottomOffset={Math.max(insets.bottom, 12) + 70}
-        />
+        {/* 모달이 실제로 열려 있을 때만 내부 Toast를 마운트해 닫힌 뒤 루트 Toast 점유 방지 */}
+        {visible && (
+          <Toast
+            config={toastConfig}
+            bottomOffset={Math.max(insets.bottom, 12) + 70}
+          />
+        )}
       </View>
     </Modal>
   )

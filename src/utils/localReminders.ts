@@ -27,6 +27,7 @@ export async function scheduleLocalReminder(params: {
   triggerDate: Date
   type: 'academic' | 'notice'
   link?: string
+  previousNotificationId?: string
 }): Promise<ScheduleReminderResult> {
   const now = Date.now()
   if (params.triggerDate.getTime() <= now + 5000) {
@@ -38,11 +39,16 @@ export async function scheduleLocalReminder(params: {
 
   const store = useReminderStore.getState()
   const existing = store.reminders[params.key]
-  if (existing) {
+  const cancelTargetId =
+    params.previousNotificationId && params.previousNotificationId !== 'pending'
+      ? params.previousNotificationId
+      : existing?.notificationId && existing.notificationId !== 'pending'
+        ? existing.notificationId
+        : null
+
+  if (cancelTargetId) {
     try {
-      await Notifications.cancelScheduledNotificationAsync(
-        existing.notificationId
-      )
+      await Notifications.cancelScheduledNotificationAsync(cancelTargetId)
     } catch {
       // ignore already-fired notifications
     }
@@ -87,14 +93,17 @@ export async function cancelLocalReminder(key: string): Promise<void> {
   const store = useReminderStore.getState()
   const existing = store.reminders[key]
   if (existing) {
-    try {
-      await Notifications.cancelScheduledNotificationAsync(
-        existing.notificationId
-      )
-    } catch {
-      // ignore
-    }
+    // 0ms 낙관적 제거 후 네이티브 예약 알림 취소
     store.removeReminder(key)
+    if (existing.notificationId && existing.notificationId !== 'pending') {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(
+          existing.notificationId
+        )
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 

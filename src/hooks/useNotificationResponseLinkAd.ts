@@ -2,13 +2,101 @@ import { useEffect, useRef } from 'react'
 
 import * as Notifications from 'expo-notifications'
 import { useRouter } from 'expo-router'
-import { doc, updateDoc } from 'firebase/firestore'
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  updateDoc,
+  where,
+} from 'firebase/firestore'
 import { AppState } from 'react-native'
 
 import { isFirebaseInitialized, requireDb } from '@/config/firebaseConfig'
+import { resolveExpoPushToken } from '@/hooks/usePushNotifications'
 import { useInAppBrowser } from '@/providers/InAppBrowserProvider'
 import { useNotificationCacheStore } from '@/store/notificationCacheStore'
+import type {
+  PushNotificationDoc,
+  PushNotificationItem,
+} from '@/types/notification.type'
 import { sanitizeHttpUrl } from '@/utils/security'
+
+const UNREAD_SYNC_COOLDOWN_MS = 30_000
+let lastUnreadSyncAt = 0
+
+function toCachedItem(docData: PushNotificationDoc): PushNotificationItem {
+  const rawRead =
+    typeof docData.is_read === 'boolean'
+      ? docData.is_read
+      : Boolean((docData as { read?: unknown }).read)
+
+  return {
+    id: docData.id,
+    title: docData.title ?? '',
+    body: docData.body ?? '',
+    noticeLink: docData.noticeLink || docData.link,
+    noticeId: docData.noticeId || docData.content_hash || docData.target_id,
+    category: docData.category,
+    department: docData.department,
+    read: rawRead,
+    createdAtMs:
+      (docData.createdAt?.toMillis?.() as number | undefined) ??
+      (docData.sent_at?.toMillis?.() as number | undefined) ??
+      (docData.saved_at?.toMillis?.() as number | undefined) ??
+      (docData.published_at?.toMillis?.() as number | undefined) ??
+      Date.now(),
+  }
+}
+
+async function resolveDeviceToken(): Promise<string | null> {
+  const cached = useNotificationCacheStore.getState().token
+  if (cached) return cached
+  const fresh = await resolveExpoPushToken()
+  if (fresh) {
+    useNotificationCacheStore.getState().setToken(fresh)
+  }
+  return fresh
+}
+
+async function syncUnreadNotificationBadge(force = false): Promise<void> {
+  if (!isFirebaseInitialized()) return
+  const now = Date.now()
+  if (!force && now - lastUnreadSyncAt < UNREAD_SYNC_COOLDOWN_MS) return
+  lastUnreadSyncAt = now
+
+  try {
+    const token = await resolveDeviceToken()
+    if (!token) return
+
+    const db = requireDb()
+    const col = collection(db, 'device_tokens', token, 'notifications')
+    const q = query(
+      col,
+      where('is_read', '==', false),
+      orderBy('createdAt', 'desc'),
+      limit(15)
+    )
+    const snap = await getDocs(q)
+    const unreadItems = snap.docs.map((d) =>
+      toCachedItem({
+        id: d.id,
+        ...(d.data() as Omit<PushNotificationDoc, 'id'>),
+      })
+    )
+    const last = snap.docs[snap.docs.length - 1]
+    const lastCreatedAt =
+      (last?.get?.('createdAt')?.toMillis?.() as number | undefined) ?? null
+    useNotificationCacheStore.getState().setScopeData('unread', unreadItems, {
+      lastCreatedAt,
+      lastId: last?.id ?? null,
+    })
+  } catch {
+    // 오프라인/일시 오류는 조용히 무시
+  }
+}
 
 const ALLOWED_INTERNAL_ROUTES = new Set([
   '/(tabs)',
@@ -86,11 +174,15 @@ async function markNotificationReadBestEffort(notificationId: string) {
   cache.removeItem('unread', notificationId)
   if (!isFirebaseInitialized()) return
   try {
+    const token = await resolveDeviceToken()
+    if (!token) return
     const db = requireDb()
-    await updateDoc(doc(db, 'push_notifications', notificationId), {
-      read: true,
-      is_read: true,
-    })
+    await updateDoc(
+      doc(db, 'device_tokens', token, 'notifications', notificationId),
+      {
+        is_read: true,
+      }
+    )
   } catch {
     // 네트워크 오프라인 또는 이미 삭제된 문서 등은 조용히 무시
   }
@@ -100,23 +192,48 @@ async function markNotificationReadBestEffort(notificationId: string) {
  * 푸시/로컬 알림 탭 시:
  * 1) 공지 링크가 있으면 OWASP 검증 후 전역 인앱 브라우저로 열기 (+ 전면 광고 쿨다운 규칙)
  * 2) 링크가 없는 학사/내 마감 리마인더는 일정 탭, 일반 푸시는 알림함 또는 지정 내부 경로로 이동
- * 3) notificationId가 포함된 경우 자동 읽음 처리 및 앱 아이콘 배지 동기화
+ * 3) notificationId가 포함된 경우 device_tokens/{token}/notifications 경로로 읽음 처리 및 배지 동기화
+ * 4) 포그라운드 푸시 수신 및 앱 복귀 시 헤더 알림 종 배지(unread 캐시)를 자동 동기화
  */
 export function useNotificationResponseLinkAd(enabled: boolean) {
   const { openUrl } = useInAppBrowser()
   const router = useRouter()
   const handledIdsRef = useRef<Set<string>>(new Set())
 
-  // 앱이 포그라운드로 돌아올 때 iOS/Android 아이콘 배지 정리
+  // 앱 시작·포그라운드 복귀 시 아이콘 배지 정리 및 미읽음 알림 캐시 동기화
   useEffect(() => {
     if (!enabled) return
     Notifications.setBadgeCountAsync(0).catch(() => {})
-    const sub = AppState.addEventListener('change', (state) => {
+    void syncUnreadNotificationBadge()
+
+    const appSub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         Notifications.setBadgeCountAsync(0).catch(() => {})
+        void syncUnreadNotificationBadge()
       }
     })
-    return () => sub.remove()
+
+    // 포그라운드 원격 푸시 수신 시 헤더 알림 종 배지 즉시 동기화
+    const receivedSub = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        const data = (notification.request.content.data ?? {}) as Record<
+          string,
+          unknown
+        >
+        const isLocalReminder =
+          data.type === 'academic' ||
+          data.type === 'notice' ||
+          typeof data.reminderKey === 'string'
+        if (!isLocalReminder) {
+          void syncUnreadNotificationBadge(true)
+        }
+      }
+    )
+
+    return () => {
+      appSub.remove()
+      receivedSub.remove()
+    }
   }, [enabled])
 
   useEffect(() => {

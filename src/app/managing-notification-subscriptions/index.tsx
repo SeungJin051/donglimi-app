@@ -15,6 +15,7 @@ import {
   StateView,
 } from '@/components/ui/primitives'
 import { DEPARTMENT_LIST } from '@/constants/departments'
+import { useCategoryFilterStore } from '@/store/categoryFilterStore'
 import { useCategoryStore } from '@/store/categoryStore'
 import { fontFamily, pressOpacity, radius, useTheme } from '@/theme'
 import {
@@ -96,6 +97,11 @@ export default function ManagingNotificationSubscriptions() {
 
   const handleSave = useCallback(() => {
     setSubscribedCategories(selectedItems.map((name) => ({ id: name, name })))
+    const { selectedCategory, clearCategory } =
+      useCategoryFilterStore.getState()
+    if (selectedCategory && !selectedItems.includes(selectedCategory)) {
+      clearCategory()
+    }
     showSuccessToast('공지 피드 설정을 저장했어요')
     router.back()
   }, [selectedItems, setSubscribedCategories, router])

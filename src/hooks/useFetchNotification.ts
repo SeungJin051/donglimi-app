@@ -80,6 +80,9 @@ export function useFetchNotification(
   const lastDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null)
   const paginatedTailRef = useRef<PushNotificationItem[]>([])
   const hasPaginatedRef = useRef<boolean>(false)
+  const deletingIdsRef = useRef<Set<string>>(new Set())
+  const isDeletingAllRef = useRef<boolean>(false)
+  const isMarkingAllRef = useRef<boolean>(false)
 
   const fetchToken = useCallback(async (): Promise<string | null> => {
     const token = await getPushToken()
@@ -272,12 +275,25 @@ export function useFetchNotification(
   const markAsRead = useCallback(
     async (id: string) => {
       if (!id) return
+
+      const prevItems = items
+      const prevTail = paginatedTailRef.current
+      const prevScopes = {
+        all: getCacheState().scopes.all,
+        unread: getCacheState().scopes.unread,
+      }
+
       // 낙관적 UI 업데이트
       setItems((prev) =>
         filterUnread
           ? prev.filter((x) => x.id !== id)
           : prev.map((x) => (x.id === id ? { ...x, read: true } : x))
       )
+      paginatedTailRef.current = filterUnread
+        ? paginatedTailRef.current.filter((x) => x.id !== id)
+        : paginatedTailRef.current.map((x) =>
+            x.id === id ? { ...x, read: true } : x
+          )
       getCacheState().updateItem('all', id, { read: true })
       getCacheState().removeItem('unread', id)
 
@@ -295,15 +311,29 @@ export function useFetchNotification(
         )
         await updateDoc(ref, { is_read: true })
       } catch (e) {
-        devWarn('[useFetchNotification] markAsRead error', e)
+        devWarn('[useFetchNotification] markAsRead error, rolling back', e)
+        setItems(prevItems)
+        paginatedTailRef.current = prevTail
+        getCacheState().hydrateScope('all', prevScopes.all)
+        getCacheState().hydrateScope('unread', prevScopes.unread)
+        throw e
       }
     },
-    [fetchToken, filterUnread, getCacheState]
+    [items, fetchToken, filterUnread, getCacheState]
   )
 
   const markAllAsRead = useCallback(async () => {
+    if (isMarkingAllRef.current) return
     const unreadItems = items.filter((x) => !x.read)
     if (unreadItems.length === 0) return
+
+    isMarkingAllRef.current = true
+    const prevItems = items
+    const prevTail = paginatedTailRef.current
+    const prevScopes = {
+      all: getCacheState().scopes.all,
+      unread: getCacheState().scopes.unread,
+    }
 
     setItems((prev) =>
       filterUnread ? [] : prev.map((x) => ({ ...x, read: true }))
@@ -331,13 +361,37 @@ export function useFetchNotification(
         unreadSnapshot.docs.map((d) => updateDoc(d.ref, { is_read: true }))
       )
     } catch (e) {
-      devWarn('[useFetchNotification] markAllAsRead error', e)
+      devWarn('[useFetchNotification] markAllAsRead error, rolling back', e)
+      setItems(prevItems)
+      paginatedTailRef.current = prevTail
+      getCacheState().hydrateScope('all', prevScopes.all)
+      getCacheState().hydrateScope('unread', prevScopes.unread)
+      throw e
+    } finally {
+      isMarkingAllRef.current = false
     }
   }, [items, fetchToken, filterUnread, getCacheState])
 
   const deleteNotification = useCallback(
     async (id: string) => {
-      if (!id) return
+      if (!id || deletingIdsRef.current.has(id)) return
+      deletingIdsRef.current.add(id)
+
+      const prevItems = items
+      const prevTail = paginatedTailRef.current
+      const prevScopes = {
+        all: getCacheState().scopes.all,
+        unread: getCacheState().scopes.unread,
+      }
+
+      // 0ms 낙관적 삭제
+      paginatedTailRef.current = paginatedTailRef.current.filter(
+        (x) => x.id !== id
+      )
+      setItems((prev) => prev.filter((x) => x.id !== id))
+      getCacheState().removeItem('all', id)
+      getCacheState().removeItem('unread', id)
+
       try {
         const token = tokenRef.current ?? (await fetchToken())
         if (!token) return
@@ -351,22 +405,46 @@ export function useFetchNotification(
           id
         )
         await deleteDoc(ref)
-
-        paginatedTailRef.current = paginatedTailRef.current.filter(
-          (x) => x.id !== id
-        )
-        setItems((prev) => prev.filter((x) => x.id !== id))
-        getCacheState().removeItem('all', id)
-        getCacheState().removeItem('unread', id)
       } catch (e) {
-        devWarn('[useFetchNotification] deleteNotification error', e)
+        devWarn(
+          '[useFetchNotification] deleteNotification error, rolling back',
+          e
+        )
+        setItems(prevItems)
+        paginatedTailRef.current = prevTail
+        getCacheState().hydrateScope('all', prevScopes.all)
+        getCacheState().hydrateScope('unread', prevScopes.unread)
         throw e
+      } finally {
+        deletingIdsRef.current.delete(id)
       }
     },
-    [fetchToken, getCacheState]
+    [items, fetchToken, getCacheState]
   )
 
   const deleteAllNotifications = useCallback(async () => {
+    if (isDeletingAllRef.current) return
+    isDeletingAllRef.current = true
+
+    const prevItems = items
+    const prevTail = paginatedTailRef.current
+    const prevScopes = {
+      all: getCacheState().scopes.all,
+      unread: getCacheState().scopes.unread,
+    }
+
+    // 0ms 낙관적 전체 삭제
+    paginatedTailRef.current = []
+    setItems([])
+    if (filterUnread) {
+      const removedIds = new Set(prevItems.map((x) => x.id))
+      getCacheState().clearScope('unread')
+      removedIds.forEach((id) => getCacheState().removeItem('all', id))
+    } else {
+      getCacheState().clearScope('all')
+      getCacheState().clearScope('unread')
+    }
+
     try {
       const token = tokenRef.current ?? (await fetchToken())
       if (!token) return
@@ -386,22 +464,23 @@ export function useFetchNotification(
       const snapshot = await getDocs(q)
       await Promise.all(snapshot.docs.map((d) => deleteDoc(d.ref)))
 
-      paginatedTailRef.current = []
       if (filterUnread) {
-        const deletedIds = new Set(snapshot.docs.map((d) => d.id))
-        setItems([])
-        getCacheState().clearScope('unread')
-        deletedIds.forEach((id) => getCacheState().removeItem('all', id))
-      } else {
-        setItems([])
-        getCacheState().clearScope('all')
-        getCacheState().clearScope('unread')
+        snapshot.docs.forEach((d) => getCacheState().removeItem('all', d.id))
       }
     } catch (e) {
-      devWarn('[useFetchNotification] deleteAllNotifications error', e)
+      devWarn(
+        '[useFetchNotification] deleteAllNotifications error, rolling back',
+        e
+      )
+      setItems(prevItems)
+      paginatedTailRef.current = prevTail
+      getCacheState().hydrateScope('all', prevScopes.all)
+      getCacheState().hydrateScope('unread', prevScopes.unread)
       throw e
+    } finally {
+      isDeletingAllRef.current = false
     }
-  }, [fetchToken, filterUnread, getCacheState])
+  }, [items, fetchToken, filterUnread, getCacheState])
 
   const unreadCount = useMemo(
     () => items.filter((x) => !x.read).length,

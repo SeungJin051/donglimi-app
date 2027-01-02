@@ -44,6 +44,12 @@ export function KeywordManageSheet({ onClose }: KeywordManageSheetProps) {
     }
   }
 
+  const handleRemove = (kw: string) => {
+    Haptics.selectionAsync().catch(() => {})
+    removeKeyword(kw)
+    showSuccessToast(`'${kw}' 키워드를 삭제했어요`)
+  }
+
   return (
     <View
       className="flex-1"
@@ -155,10 +161,7 @@ export function KeywordManageSheet({ onClose }: KeywordManageSheetProps) {
                   label={`#${kw}`}
                   tier="control"
                   active
-                  onRemove={() => {
-                    Haptics.selectionAsync().catch(() => {})
-                    removeKeyword(kw)
-                  }}
+                  onRemove={() => handleRemove(kw)}
                 />
               ))}
             </View>
@@ -188,7 +191,7 @@ export function KeywordManageSheet({ onClose }: KeywordManageSheetProps) {
                   leftIcon={isAdded ? 'checkmark' : 'add'}
                   onPress={() => {
                     if (isAdded) {
-                      removeKeyword(kw)
+                      handleRemove(kw)
                     } else {
                       handleAdd(kw)
                     }
